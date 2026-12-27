@@ -1,0 +1,40 @@
+# Python bytecode and packaging
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+*.egg
+build/
+dist/
+release/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+
+# Test and tool caches
+.pytest_cache/
+.vscode/
+.idea/
+.history/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local runtime data and configuration
+data/
+config.py
+*.log
+*.kaelovun-part*
+.kaelovun_state.json
+tmp/
+temp/
+
+# Build artifacts
+*.exe
+*.zip

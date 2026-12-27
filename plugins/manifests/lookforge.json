@@ -1,0 +1,12 @@
+{
+  "id": "lookforge",
+  "name": "LookForge",
+  "version": "2.0.0",
+  "kind": "native_rust",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "lookforge-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["cube_lut", "cmyk_gamut", "palette_extract", "contact_sheet"],
+  "supportedModes": ["parse_lut", "analyze_gamut", "health"],
+  "enabledByDefault": true
+}

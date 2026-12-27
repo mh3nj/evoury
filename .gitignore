@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Frontend build output and generated server output
+dist/
+coverage/
+server.js
+
+# Rust build output
+target/
+
+# Tauri generated schemas and compiled sidecar binaries
+src-tauri/gen/
+src-tauri/binaries/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Local catalog and database files
+evoury-catalog.json
+evoury.db
+evoury.db-*
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Kaelovun plugin build output and local runtime data
+plugins/kaelovun/build/
+plugins/kaelovun/dist/
+plugins/kaelovun/data/
+plugins/kaelovun/release/
+plugins/kaelovun/tmp/
+plugins/kaelovun/temp/
+plugins/kaelovun/config.py
+plugins/kaelovun/.pytest_cache/
+plugins/kaelovun/.venv/
+plugins/kaelovun/venv/
+plugins/kaelovun/**/__pycache__/
+plugins/kaelovun/**/*.py[cod]
+
+# Release artifacts and installers
+*.msi
+*.exe
+*.zip
+*.7z
+*.rar

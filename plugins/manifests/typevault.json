@@ -1,0 +1,12 @@
+{
+  "id": "typevault",
+  "name": "TypeVault",
+  "version": "2.0.0",
+  "kind": "native_rust",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "typevault-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["sfnt_parse", "variable_axes", "conflict_audit", "temp_activate_plan"],
+  "supportedModes": ["inspect_font", "health"],
+  "enabledByDefault": true
+}

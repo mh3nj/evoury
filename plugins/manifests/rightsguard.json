@@ -1,0 +1,12 @@
+{
+  "id": "rightsguard",
+  "name": "RightsGuard",
+  "version": "2.0.0",
+  "kind": "native_rust",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "rightsguard-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["license_scan", "clearance_matrix", "sha256_manifest"],
+  "supportedModes": ["build_matrix", "health"],
+  "enabledByDefault": true
+}

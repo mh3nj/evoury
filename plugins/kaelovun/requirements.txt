@@ -1,0 +1,6 @@
+pywin32
+Pillow>=10.0.0
+pillow-avif-plugin
+patool
+Send2Trash
+tkinterdnd2

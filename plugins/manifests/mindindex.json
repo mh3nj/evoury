@@ -1,0 +1,12 @@
+{
+  "id": "mindindex",
+  "name": "MindIndex",
+  "version": "2.0.0",
+  "kind": "hybrid",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "mindindex-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["offline_embeddings", "color_semantics", "cosine_ranking"],
+  "supportedModes": ["health"],
+  "enabledByDefault": true
+}

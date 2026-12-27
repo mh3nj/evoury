@@ -1,0 +1,12 @@
+{
+  "id": "kaelovun",
+  "name": "Kaelovun",
+  "version": "2.0.0",
+  "kind": "sidecar_python",
+  "protocolVersion": "ndjson-v1",
+  "defaultExecutable": "kaelovun-cli",
+  "writesSidecarDefault": true,
+  "capabilities": ["ingest", "organize", "convert", "verify", "plan", "health", "interactive_naming", "write_sidecar"],
+  "supportedModes": ["process", "convert", "verify", "plan", "health"],
+  "enabledByDefault": true
+}

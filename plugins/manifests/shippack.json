@@ -1,0 +1,12 @@
+{
+  "id": "shippack",
+  "name": "ShipPack",
+  "version": "2.0.0",
+  "kind": "native_rust",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "shippack-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["bundle_zip", "sha256sums", "web_gallery"],
+  "supportedModes": ["build_plan", "health"],
+  "enabledByDefault": true
+}

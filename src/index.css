@@ -1,0 +1,440 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* macOS Sequoia Light Palette (serene neutral tones, zero harsh borders) */
+  --evoury-bg: #ffffff;
+  --evoury-surface: #efeff1;
+  --evoury-elevated: #f6f6f7;
+  --evoury-tertiary: #e6e6e9;
+  --evoury-border: rgba(0, 0, 0, 0.07);
+  --evoury-border-light: rgba(0, 0, 0, 0.12);
+  --evoury-text: #1d1d1f;
+  --evoury-text-dim: #6e6e73;
+  --evoury-text-tertiary: #9e9ea4;
+  --evoury-accent: #007aff;
+  --evoury-accent-fg: #ffffff;
+  --evoury-accent-glow: rgba(0, 122, 255, 0.1);
+  --evoury-accent2: #5ac8fa;
+  --evoury-accent2-glow: rgba(90, 200, 250, 0.12);
+  --evoury-logo: #1d1d1f;
+  --evoury-success: #28a745;
+  --evoury-warning: #d97706;
+  --evoury-error: #e53935;
+
+  /* Native vibrancy & quiet surface states */
+  --mac-vibrancy-bg: color-mix(in srgb, var(--evoury-surface) 84%, transparent);
+  --mac-vibrancy-strong: color-mix(in srgb, var(--evoury-bg) 88%, transparent);
+  --mac-toolbar-bg: color-mix(in srgb, var(--evoury-bg) 84%, transparent);
+  --mac-surface-hover: rgba(0, 0, 0, 0.045);
+  --mac-surface-active: rgba(0, 0, 0, 0.08);
+  --mac-hairline: rgba(0, 0, 0, 0.075);
+  --mac-edge-ring: 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --mac-card-bg: #f7f7f8;
+  --mac-btn-bg: rgba(0, 0, 0, 0.055);
+  --mac-btn-hover: rgba(0, 0, 0, 0.09);
+  --mac-segment-track: rgba(0, 0, 0, 0.055);
+  --mac-segment-thumb: #ffffff;
+  --mac-select-ring: color-mix(in srgb, var(--evoury-accent) 68%, transparent);
+
+  /* Soft layered shadows */
+  --mac-shadow-sm: 0 0 0 0.5px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --mac-shadow-md: 0 0 0 0.5px rgba(0, 0, 0, 0.07), 0 4px 16px rgba(0, 0, 0, 0.08);
+  --mac-shadow-lg: 0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 12px 36px rgba(0, 0, 0, 0.14);
+
+  /* Native Apple Typography */
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "Menlo", "Monaco", "Courier New", ui-monospace, monospace;
+
+  /* Motion */
+  --ease-mac-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-mac-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+html.dark {
+  /* macOS Sequoia Dark Palette (calm neutral graphite, never pure black) */
+  --evoury-tertiary: #363638;
+  --mac-vibrancy-bg: color-mix(in srgb, var(--evoury-surface) 84%, transparent);
+  --mac-vibrancy-strong: color-mix(in srgb, var(--evoury-elevated) 88%, transparent);
+  --mac-toolbar-bg: color-mix(in srgb, var(--evoury-bg) 82%, transparent);
+  --mac-surface-hover: rgba(255, 255, 255, 0.055);
+  --mac-surface-active: rgba(255, 255, 255, 0.1);
+  --mac-hairline: rgba(255, 255, 255, 0.085);
+  --mac-edge-ring: 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --mac-card-bg: color-mix(in srgb, var(--evoury-surface) 92%, #ffffff 3%);
+  --mac-btn-bg: rgba(255, 255, 255, 0.08);
+  --mac-btn-hover: rgba(255, 255, 255, 0.13);
+  --mac-segment-track: rgba(255, 255, 255, 0.075);
+  --mac-segment-thumb: color-mix(in srgb, var(--evoury-elevated) 90%, #ffffff 10%);
+  --mac-select-ring: color-mix(in srgb, var(--evoury-accent) 72%, transparent);
+
+  --mac-shadow-sm: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --mac-shadow-md: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 6px 20px rgba(0, 0, 0, 0.4);
+  --mac-shadow-lg: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 16px 44px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--evoury-bg);
+  color: var(--evoury-text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native macOS Material & Control Utilities */
+@layer components {
+  .mac-vibrancy {
+    background: var(--mac-vibrancy-bg);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+  }
+
+  .mac-toolbar {
+    background: var(--mac-toolbar-bg);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 0.5px solid var(--mac-hairline);
+  }
+
+  .mac-card {
+    background: var(--mac-card-bg);
+    border-radius: 10px;
+    box-shadow: var(--mac-shadow-sm);
+    transition: transform 160ms var(--ease-mac-out), box-shadow 160ms var(--ease-mac-out), background-color 140ms var(--ease-mac-out);
+  }
+
+  .mac-card-interactive:hover {
+    box-shadow: var(--mac-shadow-md);
+  }
+
+  .mac-popover {
+    background: var(--mac-vibrancy-strong);
+    backdrop-filter: saturate(190%) blur(28px);
+    -webkit-backdrop-filter: saturate(190%) blur(28px);
+    border-radius: 11px;
+    box-shadow: var(--mac-shadow-md);
+  }
+
+  .mac-sheet {
+    background: var(--evoury-surface);
+    border-radius: 12px;
+    box-shadow: var(--mac-shadow-lg);
+  }
+
+  /* Quiet Sequoia pill-soft button (inspired by macOS "More Info..." control) */
+  .mac-btn {
+    height: 26px;
+    padding: 0 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--mac-btn-bg);
+    color: var(--evoury-text);
+    border: 0.5px solid var(--mac-hairline);
+    transition: background-color 130ms var(--ease-mac-out), transform 110ms var(--ease-mac-out);
+  }
+
+  .mac-btn:hover {
+    background: var(--mac-btn-hover);
+  }
+
+  .mac-btn:active {
+    transform: scale(0.98);
+  }
+
+  .mac-btn-primary {
+    height: 26px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--evoury-accent);
+    color: var(--evoury-accent-fg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    transition: filter 130ms var(--ease-mac-out), transform 110ms var(--ease-mac-out);
+  }
+
+  .mac-btn-primary:hover {
+    filter: brightness(1.06);
+  }
+
+  .mac-btn-primary:active {
+    transform: scale(0.98);
+  }
+
+  .mac-input {
+    height: 26px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: var(--mac-btn-bg);
+    color: var(--evoury-text);
+    box-shadow: inset 0 0 0 0.5px var(--mac-hairline);
+    outline: none;
+    transition: box-shadow 140ms var(--ease-mac-out), background-color 140ms var(--ease-mac-out);
+  }
+
+  .mac-input:focus {
+    background: var(--evoury-bg);
+    box-shadow: 0 0 0 2.5px var(--evoury-accent-glow), inset 0 0 0 0.5px var(--mac-select-ring);
+  }
+
+  .mac-segmented {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--mac-segment-track);
+    gap: 1px;
+  }
+
+  .mac-segmented-item {
+    height: 22px;
+    padding: 0 10px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--evoury-text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-mac-out), color 150ms var(--ease-mac-out), box-shadow 150ms var(--ease-mac-out);
+  }
+
+  .mac-segmented-item:hover {
+    color: var(--evoury-text);
+  }
+
+  .mac-segmented-item[data-active="true"] {
+    background: var(--mac-segment-thumb);
+    color: var(--evoury-text);
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.1);
+  }
+
+  .mac-sidebar-row {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 400;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    color: var(--evoury-text);
+    transition: background-color 120ms var(--ease-mac-out), color 120ms var(--ease-mac-out);
+  }
+
+  .mac-sidebar-row:hover {
+    background: var(--mac-surface-hover);
+  }
+
+  .mac-sidebar-row[data-active="true"] {
+    background: var(--mac-surface-active);
+    font-weight: 500;
+  }
+
+  .mac-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1px 5px;
+    min-width: 18px;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 14px;
+    font-family: var(--font-body);
+    background: var(--mac-btn-bg);
+    border-radius: 4px;
+    border: 0.5px solid var(--mac-hairline);
+    color: var(--evoury-text-dim);
+    gap: 2px;
+  }
+
+  .mac-hover-row {
+    transition: background-color 120ms var(--ease-mac-out);
+  }
+
+  .mac-hover-row:hover {
+    background: var(--mac-surface-hover);
+  }
+
+  .mac-floating-bar {
+    background: var(--mac-vibrancy-strong);
+    backdrop-filter: saturate(190%) blur(24px);
+    -webkit-backdrop-filter: saturate(190%) blur(24px);
+    border-radius: 10px;
+    box-shadow: var(--mac-shadow-md);
+  }
+}
+
+/* Native quiet range slider */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 9999px;
+  background: var(--mac-segment-track);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transition: transform 120ms var(--ease-mac-out);
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.2);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+input[type="checkbox"] {
+  accent-color: var(--evoury-accent);
+}
+
+/* Subtle animations */
+@keyframes macFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes macSlideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes macSheetIn {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes macToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mac-animate-card {
+  animation: macFadeUp 200ms var(--ease-mac-out) both;
+}
+
+.mac-animate-inspector {
+  animation: macSlideInRight 200ms var(--ease-mac-out) both;
+}
+
+.mac-animate-sheet {
+  animation: macSheetIn 180ms var(--ease-mac-out) both;
+}
+
+.mac-animate-toast {
+  animation: macToastIn 200ms var(--ease-mac-spring) both;
+}
+
+/* Minimal scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 128, 0.44);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

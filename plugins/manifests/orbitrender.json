@@ -1,0 +1,12 @@
+{
+  "id": "orbitrender",
+  "name": "OrbitRender",
+  "version": "2.0.0",
+  "kind": "hybrid",
+  "protocolVersion": "native-v1",
+  "defaultExecutable": "orbitrender-cli",
+  "writesSidecarDefault": false,
+  "capabilities": ["obj_parse", "glb_header", "missing_textures", "blender_turntable"],
+  "supportedModes": ["inspect_model", "turntable_plan", "health"],
+  "enabledByDefault": true
+}
