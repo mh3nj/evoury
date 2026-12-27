@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 //! Core domain models, archive catalog logic, search parser, and integrity helpers for Evoury v2.0.0.
 
 pub mod archive;
@@ -24,3 +25,47 @@ pub use scanner::{
     merge_scanned_asset, scan_changed, scan_library_path, ScanResult as LibraryScanResult,
 };
 pub use search::{matches_query, parse_query, search_assets, ParsedQuery};
+=======
+pub mod activity;
+pub mod archive;
+pub mod asset;
+pub mod auto_classify;
+pub mod capability;
+pub mod category;
+pub mod collection;
+pub mod custom_field;
+pub mod preview;
+pub mod profile;
+pub mod project;
+pub mod relationship;
+pub mod saved_search;
+pub mod scan;
+pub mod tag;
+pub mod template;
+pub mod theme;
+pub mod version;
+pub mod workspace;
+pub mod workstation;
+
+pub use activity::{ActivityEvent, ActivityEventType};
+pub use archive::ArchiveType;
+pub use archive::PackageFile;
+pub use asset::{Asset, AssetState};
+pub use auto_classify::AutoClassifyRule;
+pub use capability::Capability;
+pub use category::Category;
+pub use collection::Collection;
+pub use custom_field::{CustomFieldDefinition, CustomFieldValue, FieldType};
+pub use preview::Preview;
+pub use profile::{PreviewProfile, SearchProfile, ViewProfile};
+pub use project::{Deliverable, DeliverableStatus, Project, ProjectNote};
+pub use relationship::{Relationship, RelationshipKind};
+pub use saved_search::{SavedSearch, SearchFolder};
+pub use scan::{FolderState, ScanFingerprint, ScanMode, ScanProgress, ScanStats};
+pub use tag::HierarchicalTag;
+pub use template::{MetadataTemplate, TemplateField};
+pub use theme::{Theme, ThemeMode};
+pub use version::VersionRecord;
+pub use workspace::Workspace;
+pub use workstation::Workstation;
+>>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
