@@ -22,16 +22,22 @@ import {
   paletteSimilarity,
   parseVersionInfo,
   pickKeepCandidate,
+  sliceHydratedPage,
 } from "./catalog-logic";
 import { dhashFromPixels, paletteFromPixels } from "./palette";
 import { searchAssetsFTS } from "./search";
 import {
   INITIAL_PIPELINE_STATE,
+  appendArchiveReport,
+  normalizeInbox,
   parseNdjsonChunk,
+  parseNdjsonLine,
   reducePipelineEvent,
   serializeNamingReply,
+  toKaelovunReport,
+  upsertInboxItem,
 } from "./kaelovun-protocol";
-import type { Asset } from "../types/evoury";
+import type { Asset, InboxItem, KaelovunEvent } from "../types/evoury";
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {
   const name = overrides.name ?? "Sample Pack";
@@ -200,6 +206,161 @@ test("kaelovun NDJSON protocol parses events, pauses for name, and sanitizes rep
   assert.equal(reply.value, "Bad_Name_Here_");
 });
 
+test("pipeline reducer distinguishes success, failure, warnings, and cancellation", () => {
+  const started = reducePipelineEvent(INITIAL_PIPELINE_STATE, {
+    event: "start",
+    jobId: "j1",
+    timestamp: "t0",
+    stage: "Discover",
+  });
+  assert.equal(started.status, "running");
+
+  const withError = reducePipelineEvent(started, {
+    event: "error",
+    jobId: "j1",
+    timestamp: "t1",
+    message: "7-Zip failed to create archive",
+  });
+  assert.equal(withError.status, "failed");
+  assert.equal(withError.stage, "Failed");
+
+  const failedSummary = reducePipelineEvent(withError, {
+    event: "summary",
+    jobId: "j1",
+    timestamp: "t2",
+    summary: { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 122.27 },
+  });
+  assert.equal(failedSummary.status, "failed");
+  assert.equal(failedSummary.stage, "Failed");
+  assert.equal(failedSummary.running, false);
+  assert.equal(failedSummary.pct, started.pct);
+  assert.equal(failedSummary.lastSummary?.failed, 1);
+
+  const summaryOnlyFailure = reducePipelineEvent(started, {
+    event: "summary",
+    jobId: "j1",
+    timestamp: "t2",
+    summary: { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 1 },
+  });
+  assert.equal(summaryOnlyFailure.status, "failed");
+
+  const withWarning = reducePipelineEvent(started, {
+    event: "warning",
+    jobId: "j1",
+    timestamp: "t1",
+    message: "SAVE_TO_TEMPORARY_ARCHIVE_ERROR fallback used",
+  });
+  assert.equal(withWarning.warnings.length, 1);
+  assert.equal(withWarning.status, "running");
+  const completed = reducePipelineEvent(withWarning, {
+    event: "summary",
+    jobId: "j1",
+    timestamp: "t2",
+    summary: { processed: 2, failed: 0, warnings: 1, savedBytes: 2048, durationSec: 4 },
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.stage, "Completed");
+  assert.equal(completed.pct, 100);
+
+  const cancelled = reducePipelineEvent(started, {
+    event: "cancelled",
+    jobId: "j1",
+    timestamp: "t1",
+    message: "Ingest cancelled.",
+  });
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.stage, "Cancelled");
+  assert.equal(cancelled.running, false);
+});
+
+function inboxItem(overrides: Partial<InboxItem> = {}): InboxItem {
+  return {
+    id: overrides.id ?? "i1",
+    fileName: overrides.fileName ?? "poster.psd",
+    size: 100,
+    ext: "psd",
+    detectedType: "design",
+    addedAt: "2026-01-01T00:00:00.000Z",
+    status: "queued",
+    ...overrides,
+  };
+}
+
+test("normalizeInbox drops pathless desktop rows, dedupes, and resets transient states", () => {
+  const desktopRows = normalizeInbox(
+    [
+      inboxItem({ id: "a", path: "C:\\Work\\poster.psd", status: "processing" }),
+      inboxItem({ id: "b", path: "c:/work/POSTER.PSD", status: "failed", error: "old" }),
+      inboxItem({ id: "c", fileName: "missing-path.psd" }),
+      inboxItem({ id: "d", path: "C:\\Work\\other.psd", status: "awaiting_name" }),
+    ],
+    true,
+  );
+  assert.deepEqual(
+    desktopRows.map((i) => [i.id, i.status]),
+    [
+      ["a", "queued"],
+      ["d", "queued"],
+    ],
+  );
+
+  const webRows = normalizeInbox(
+    [inboxItem({ id: "w1" }), inboxItem({ id: "w2" })],
+    false,
+  );
+  assert.deepEqual(webRows.map((i) => i.id), ["w1"]);
+});
+
+test("normalizeInbox preserves skipped rows and revives them when re-added", () => {
+  const skipped = inboxItem({
+    id: "s1",
+    path: "C:\\Work\\poster.psd",
+    status: "skipped",
+  });
+  assert.equal(normalizeInbox([skipped], true)[0].status, "skipped");
+  const revived = upsertInboxItem(
+    [skipped],
+    inboxItem({ id: "s2", path: "c:/work/poster.psd", status: "queued" }),
+  );
+  assert.equal(revived.length, 1);
+  assert.equal(revived[0].id, "s1");
+  assert.equal(revived[0].status, "queued");
+});
+
+test("upsertInboxItem ignores active duplicates and revives failed rows", () => {
+  const queued = inboxItem({ id: "old", path: "C:\\Work\\poster.psd", status: "queued" });
+  const duplicate = inboxItem({ id: "new", path: "c:/work/poster.psd", status: "queued" });
+  const unchanged = upsertInboxItem([queued], duplicate);
+  assert.equal(unchanged.length, 1);
+  assert.equal(unchanged[0].id, "old");
+
+  const failed = inboxItem({
+    id: "old",
+    path: "C:\\Work\\poster.psd",
+    status: "failed",
+    error: "7-Zip failed",
+  });
+  const revived = upsertInboxItem([failed], duplicate);
+  assert.equal(revived.length, 1);
+  assert.equal(revived[0].id, "old");
+  assert.equal(revived[0].status, "queued");
+  assert.equal(revived[0].error, undefined);
+
+  const added = upsertInboxItem([failed], inboxItem({ id: "other", path: "C:\\Work\\new.psd" }));
+  assert.equal(added.length, 2);
+});
+
+test("hydration page slice covers the overlap between first page and larger pages", () => {
+  const rows = Array.from({ length: 998 }, (_, i) => i);
+  const hover = sliceHydratedPage(rows.slice(0, 750), 1, 250);
+  assert.deepEqual(hover, rows.slice(250, 750));
+  const second = sliceHydratedPage(rows.slice(750, 998), 2, 250);
+  assert.equal(second.length, 248);
+  const merged = [...rows.slice(0, 250), ...hover, ...second];
+  assert.equal(merged.length, 998);
+  assert.deepEqual(merged, rows);
+});
+
 test("manual stacking supports drag-merge, cover pinning, reordering, and clean unstack", () => {
   const a = makeAsset({ id: "a", name: "Lamp Shot" });
   const b = makeAsset({ id: "b", name: "Ceramic Texture" });
@@ -337,6 +498,70 @@ test("findAutoStackSuggestions never treats missing pHashes as 100 percent match
   assert.ok(suggestions[0].similarityPct >= 84);
 });
 
+test("findAutoStackSuggestions uses bucketed candidates in large libraries", () => {
+  const fillers: Asset[] = [];
+  for (let i = 0; i < 1600; i++) {
+    fillers.push(
+      makeAsset({
+        id: `filler-${i}`,
+        name: `Catalog Item ${i}`,
+        folder: `Folder ${i % 20}`,
+        phash: "",
+        dominantColors: [],
+        sourceSize: 10_000 + i,
+        contents: [{ path: `file-${i}.psd`, size: 100 + i, category: "transformable", crc32: `A${i}` }],
+      }),
+    );
+  }
+  const crcA = makeAsset({
+    id: "bucket-crc-a",
+    name: "Zeta Mockup",
+    folder: "Zeta",
+    archiveFormat: "7z",
+    sourceSize: 777,
+    contents: [{ path: "scene.psd", size: 777, category: "transformable", crc32: "DEADBEEF" }],
+  });
+  const crcB = makeAsset({
+    id: "bucket-crc-b",
+    name: "Zeta Mockup Copy",
+    folder: "Zeta",
+    archiveFormat: "rar",
+    sourceSize: 777,
+    contents: [{ path: "scene.psd", size: 777, category: "transformable", crc32: "DEADBEEF" }],
+  });
+  const visualA = makeAsset({
+    id: "bucket-visual-a",
+    name: "Omega Light",
+    folder: "Omega",
+    archiveFormat: "7z",
+    sourceSize: 900,
+    phash: "0000000000000000",
+    contents: [{ path: "omega-a.psd", size: 900, category: "transformable", crc32: "AAAA0001" }],
+  });
+  const visualB = makeAsset({
+    id: "bucket-visual-b",
+    name: "Omega Light Alt",
+    folder: "Omega",
+    archiveFormat: "rar",
+    sourceSize: 950,
+    phash: "0000000000000001",
+    contents: [{ path: "omega-b.psd", size: 950, category: "transformable", crc32: "AAAA0002" }],
+  });
+
+  const started = Date.now();
+  const found = findAutoStackSuggestions(
+    [...fillers, crcA, crcB, visualA, visualB],
+    [],
+  );
+  const elapsed = Date.now() - started;
+  const byPair = new Set(found.map((s) => `${s.targetId}+${s.sourceId}`));
+  assert.ok(byPair.has("bucket-crc-a+bucket-crc-b"));
+  assert.ok(
+    byPair.has("bucket-visual-b+bucket-visual-a") || byPair.has("bucket-visual-a+bucket-visual-b"),
+  );
+  assert.ok(elapsed < 2000, `bucketed suggestions took ${elapsed}ms`);
+});
+
 test("perceptual color helpers normalize hex, respect Delta-E thresholds, and drive color: search", () => {
   assert.equal(normalizeHexColor("#abc"), "#AABBCC");
   assert.equal(normalizeHexColor("a66544"), "#A66544");
@@ -402,6 +627,94 @@ test("palette and name similarity helpers separate close versions from unrelated
   const similar = findSimilarAssets(base, [base, close, unrelated]);
   assert.equal(similar[0].asset.id, "s2");
   assert.equal(similar.some((s) => s.asset.id === "s3"), false);
+});
+
+test("kaelovun reducer tracks queue pause/resume and resets paused state on new jobs", () => {
+  const paused = reducePipelineEvent(
+    { ...INITIAL_PIPELINE_STATE, running: true, status: "running", jobId: "j1" },
+    { event: "queue_paused", jobId: "j1", timestamp: "2026-01-01T00:00:00Z" },
+  );
+  assert.equal(paused.paused, true);
+  assert.equal(paused.running, true);
+  const resumed = reducePipelineEvent(paused, {
+    event: "queue_resumed",
+    jobId: "j1",
+    timestamp: "2026-01-01T00:00:01Z",
+  });
+  assert.equal(resumed.paused, false);
+  const started = reducePipelineEvent(paused, {
+    event: "start",
+    jobId: "j2",
+    timestamp: "2026-01-01T00:00:02Z",
+  });
+  assert.equal(started.paused, false);
+  assert.equal(started.running, true);
+  assert.equal(started.jobId, "j2");
+  const cancelled = reducePipelineEvent(
+    { ...paused, running: true },
+    { event: "cancelled", jobId: "j1", timestamp: "2026-01-01T00:00:03Z" },
+  );
+  assert.equal(cancelled.paused, false);
+  assert.equal(cancelled.running, false);
+  assert.equal(cancelled.status, "cancelled");
+});
+
+test("kaelovun reports normalize sidecar events and dedupe newest-first", () => {
+  const reportEvent: KaelovunEvent = {
+    event: "report",
+    jobId: "job-1",
+    timestamp: "2026-01-01T00:00:00Z",
+    name: "Brand Pack",
+    assetName: "Brand Pack",
+    source: "D:/In/Brand.psd",
+    archive: "D:/Out/Brand Pak.7z",
+    format: "7z",
+    sourceBytes: "2048",
+    archiveBytes: 1024,
+    transformed: 3,
+    files: 12,
+    seconds: 1.5,
+    retries: 1,
+    warnings: ["one warning", 42],
+    ok: true,
+    status: "converted",
+    detail: "done",
+    message: "ok",
+  } as unknown as KaelovunEvent;
+  const normalized = toKaelovunReport(reportEvent);
+  assert.ok(normalized);
+  assert.equal(normalized?.name, "Brand Pack");
+  assert.equal(normalized?.archive, "D:/Out/Brand Pak.7z");
+  assert.equal(normalized?.sourceBytes, 2048);
+  assert.equal(normalized?.archiveBytes, 1024);
+  assert.equal(normalized?.files, 12);
+  assert.equal(normalized?.transformed, 3);
+  assert.deepEqual(normalized?.warnings, ["one warning"]);
+  assert.equal(normalized?.ok, true);
+
+  const outputOnly = toKaelovunReport({
+    event: "report",
+    jobId: "job-2",
+    timestamp: "2026-01-01T00:00:01Z",
+    output: "D:/Out/Other.zip",
+    ok: false,
+  } as unknown as KaelovunEvent);
+  assert.equal(outputOnly?.archive, "D:/Out/Other.zip");
+  assert.equal(outputOnly?.name, "Other.zip");
+  assert.equal(outputOnly?.ok, false);
+  assert.equal(toKaelovunReport({ event: "progress", jobId: "x", timestamp: "" }), null);
+
+  const first = appendArchiveReport([], normalized!);
+  const second = appendArchiveReport(first, outputOnly!);
+  assert.equal(second.length, 2);
+  assert.equal(second[0].jobId, "job-2");
+  const duplicate = appendArchiveReport(second, { ...normalized! });
+  assert.equal(duplicate.length, 2);
+  assert.equal(duplicate[0].jobId, "job-1");
+  const capped = appendArchiveReport(duplicate, { ...outputOnly!, jobId: "job-3", archive: "D:/Out/Third.zip" }, 2);
+  assert.equal(capped.length, 2);
+  assert.equal(capped[0].jobId, "job-3");
+  assert.equal(parseNdjsonLine('{"event":"settings_state","stored":{}}'), null);
 });
 
 test("paletteFromPixels and dhashFromPixels derive deterministic colors and perceptual hashes", () => {

@@ -3,6 +3,8 @@ indesign.py
 
 Persistent InDesign controller.
 Opens INDD/INDT files, exports previews, hides layers, saves.
+All COM calls run on one dedicated STA thread so the COM proxy stays valid
+across queue worker threads and across jobs in a session.
 """
 
 from pathlib import Path
@@ -10,6 +12,7 @@ import time
 import subprocess
 
 import win32com.client
+from adobe.com_thread import ComThread
 from adobe.jsx_bridge import JSXBridge
 
 
@@ -20,8 +23,12 @@ class InDesignController:
         self.logger = logger
         self.app = None
         self.jsx = JSXBridge(config.SCRIPTS_DIR, logger)
+        self._com = ComThread("kaelovun-indesign-com")
 
     def start(self):
+        return self._com.call(self._start)
+
+    def _start(self):
         if self.app:
             return
         self.logger.info("Starting InDesign...")
@@ -40,13 +47,19 @@ class InDesignController:
         self.logger.info("InDesign ready.")
 
     def open_file(self, file: Path):
-        self.start()
-        self.close_all_documents()
+        return self._com.call(self._open_file, Path(file))
+
+    def _open_file(self, file: Path):
+        self._start()
+        self._close_all_documents()
         self.logger.info(f"Opening in InDesign: {file.name}")
         self.app.Open(str(file))
-        self.wait_until_ready(file.name)
+        self._wait_until_ready(file.name)
 
     def wait_until_ready(self, expected_name=None, timeout=60):
+        return self._com.call(self._wait_until_ready, expected_name, timeout)
+
+    def _wait_until_ready(self, expected_name=None, timeout=60):
         start = time.time()
         while True:
             try:
@@ -64,23 +77,35 @@ class InDesignController:
             time.sleep(1)
 
     def execute(self, script: str):
+        return self._com.call(self._execute, script)
+
+    def _execute(self, script: str):
         self.app.DoScript(script, win32com.client.constants.idJavascript)
 
     def _run_script(self, function: str, argument=None):
         script = self.jsx.build_call(function, argument)
         full = self.jsx.load_script("indesign_export.jsx") + "\n" + script
-        self.execute(full)
+        self._execute(full)
 
     def export_preview(self, output: Path):
+        return self._com.call(self._export_preview, Path(output))
+
+    def _export_preview(self, output: Path):
         self._run_script("exportPreview", output)
 
     def hide_layers(self):
+        return self._com.call(self._hide_layers)
+
+    def _hide_layers(self):
         self._run_script("hideVisibleLayers")
 
     def save(self):
-        self.app.ActiveDocument.Save()
+        return self._com.call(lambda: self.app.ActiveDocument.Save())
 
     def close_document(self):
+        return self._com.call(self._close_document)
+
+    def _close_document(self):
         try:
             self.app.ActiveDocument.Close(win32com.client.constants.idYes)
             self.logger.info("INDD tab closed.")
@@ -88,6 +113,9 @@ class InDesignController:
             self.logger.warning(str(error))
 
     def close_all_documents(self):
+        return self._com.call(self._close_all_documents)
+
+    def _close_all_documents(self):
         try:
             while self.app.Documents.Count > 0:
                 doc = self.app.Documents.Item(1)
@@ -96,24 +124,38 @@ class InDesignController:
             pass
 
     def restart(self):
+        return self._com.call(self._restart)
+
+    def _restart(self):
         self.logger.warning("Restarting InDesign.")
-        self.close_all_documents()
+        self._close_all_documents()
         try:
             self.app.Quit()
         except Exception:
             pass
         self.app = None
         time.sleep(10)
-        self.start()
+        self._start()
         time.sleep(self.config.ADOBE_RECOVERY_WAIT)
 
     def close(self):
+        if not self._com.started:
+            return
+        try:
+            self._com.call(self._close)
+        except Exception as error:
+            self.logger.warning(str(error))
+        finally:
+            self._com.stop()
+
+    def _close(self):
         if not self.app:
             return
         try:
-            self.close_all_documents()
+            self._close_all_documents()
             self.app.Quit()
-            self.app = None
             self.logger.info("InDesign closed.")
         except Exception as error:
             self.logger.warning(str(error))
+        finally:
+            self.app = None

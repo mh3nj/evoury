@@ -40,12 +40,15 @@ class AssetScanner:
                 if self.classifier.extractor.is_archive(item):
                     job = Job(item)
                     job.is_archive = True
+                    job.tracking_folder = folder
                     job.archive_metadata = self.classifier.classify(item)
                     raw_jobs.append(job)
                     continue
                 ext = item.suffix.lower()
                 if ext in wanted:
-                    raw_jobs.append(Job(item))
+                    job = Job(item)
+                    job.tracking_folder = folder
+                    raw_jobs.append(job)
             pending = self.state_manager.get_pending_files(folder, raw_jobs)
             if not pending and not state.get("interrupted_at"):
                 self.logger.info(f"Folder already fully processed. Skipping.")
@@ -62,6 +65,7 @@ class AssetScanner:
             if self.classifier.extractor.is_archive(item):
                 job = Job(item)
                 job.is_archive = True
+                job.tracking_folder = folder
                 job.archive_metadata = self.classifier.classify(item)
                 existing = self.find_existing_preview(item)
                 if existing:
@@ -71,6 +75,7 @@ class AssetScanner:
             extension = item.suffix.lower()
             if extension in wanted:
                 job = Job(item)
+                job.tracking_folder = folder
                 existing = self.find_existing_preview(item)
                 if existing:
                     job.existing_preview = existing

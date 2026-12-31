@@ -76,6 +76,47 @@ export interface SearchHit {
   matchedInside: string[];
 }
 
+interface PreparedAsset {
+  nameLower: string;
+  folderLower: string;
+  notesLower: string;
+  allTags: string[];
+  contentPaths: string[];
+  contentLower: string[];
+}
+
+// Typing in the library search recomputes hits on every keystroke. Asset objects
+// are replaced immutably on edits, so caching lowercased strings in a WeakMap
+// keeps repeated searches cheap without retaining stale entries.
+const preparedAssetCache = new WeakMap<Asset, PreparedAsset>();
+
+function prepareAssetForSearch(asset: Asset): PreparedAsset {
+  const cached = preparedAssetCache.get(asset);
+  if (cached) return cached;
+  const contentPaths = asset.contents.filter((e) => !e.isDir).map((e) => e.path);
+  const prepared: PreparedAsset = {
+    nameLower: asset.name.toLowerCase(),
+    folderLower: asset.folder.toLowerCase(),
+    notesLower: asset.notes.toLowerCase(),
+    allTags: [...asset.tags, ...asset.autoTags].map((t) => t.toLowerCase()),
+    contentPaths,
+    contentLower: contentPaths.map((p) => p.toLowerCase()),
+  };
+  preparedAssetCache.set(asset, prepared);
+  return prepared;
+}
+
+function matchesContentPath(p: string, term: string): boolean {
+  if (p.includes(term)) return true;
+  const dot = term.lastIndexOf(".");
+  if (dot > 0 && dot < term.length - 1) {
+    const stem = term.slice(0, dot);
+    const ext = term.slice(dot);
+    return p.includes(stem) && p.endsWith(ext);
+  }
+  return false;
+}
+
 /**
  * Full-text tokenized search across asset metadata AND embedded archive contents
  * (mirroring SQLite FTS5 over assets + package_files).
@@ -100,11 +141,9 @@ export function searchAssetsFTS(assets: Asset[], rawQuery: string): SearchHit[] 
       continue;
     }
 
-    const allTags = [...asset.tags, ...asset.autoTags].map((t) => t.toLowerCase());
+    const { nameLower, folderLower, notesLower, allTags, contentPaths, contentLower } =
+      prepareAssetForSearch(asset);
     if (q.tags.length > 0 && !q.tags.every((t) => allTags.some((at) => at.includes(t)))) continue;
-
-    const contentPaths = asset.contents.filter((e) => !e.isDir).map((e) => e.path);
-    const contentLower = contentPaths.map((p) => p.toLowerCase());
 
     if (q.has.length > 0) {
       let hasOk = true;
@@ -125,22 +164,11 @@ export function searchAssetsFTS(assets: Asset[], rawQuery: string): SearchHit[] 
       if (!hasOk) continue;
     }
 
-    const matchesContent = (p: string, term: string): boolean => {
-      if (p.includes(term)) return true;
-      const dot = term.lastIndexOf(".");
-      if (dot > 0 && dot < term.length - 1) {
-        const stem = term.slice(0, dot);
-        const ext = term.slice(dot);
-        return p.includes(stem) && p.endsWith(ext);
-      }
-      return false;
-    };
-
     const matchedInside: string[] = [];
     if (q.inFiles.length > 0) {
       let inOk = true;
       for (const needle of q.inFiles) {
-        const matches = contentPaths.filter((p) => matchesContent(p.toLowerCase(), needle));
+        const matches = contentPaths.filter((p) => matchesContentPath(p.toLowerCase(), needle));
         if (matches.length === 0) {
           inOk = false;
           break;
@@ -152,9 +180,6 @@ export function searchAssetsFTS(assets: Asset[], rawQuery: string): SearchHit[] 
       if (!inOk) continue;
     }
 
-    const nameLower = asset.name.toLowerCase();
-    const folderLower = asset.folder.toLowerCase();
-    const notesLower = asset.notes.toLowerCase();
     let score = 1;
     let termsOk = true;
 
@@ -176,12 +201,12 @@ export function searchAssetsFTS(assets: Asset[], rawQuery: string): SearchHit[] 
         score += 2;
         matched = true;
       }
-      const insideIdx = contentLower.findIndex((p) => matchesContent(p, term));
+      const insideIdx = contentLower.findIndex((p) => matchesContentPath(p, term));
       if (insideIdx >= 0) {
         score += 6;
         matched = true;
         contentPaths
-          .filter((p) => matchesContent(p.toLowerCase(), term))
+          .filter((p, idx) => matchesContentPath(contentLower[idx], term))
           .slice(0, 3)
           .forEach((m) => {
             if (!matchedInside.includes(m)) matchedInside.push(m);

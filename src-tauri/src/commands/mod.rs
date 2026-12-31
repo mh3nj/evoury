@@ -1,4 +1,6 @@
 pub mod ai;
+pub mod archive_open;
+pub mod file_picker;
 pub mod inbox_watcher;
 pub mod integrity;
 pub mod library;

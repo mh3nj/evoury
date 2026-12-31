@@ -259,6 +259,103 @@ describe("tauri-bridge runtime guards", () => {
   it("reports non-desktop runtime in Node and rejects invoke outside Tauri", async () => {
     assert.equal(isTauriDesktop(), false);
     await assert.rejects(() => tauriInvoke("get_library_stats"), /Tauri IPC unavailable/);
-    assert.equal(Object.keys(desktopCommands).length, 51);
+    assert.equal(Object.keys(desktopCommands).length, 65);
+  });
+
+  it("resolves picked and dropped files and folders through native path commands", async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    const g = globalThis as unknown as { window?: unknown };
+    const prevWindow = g.window;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          if (cmd === "pick_plugin_folder") {
+            return [{ path: "D:/Inbox", name: "Inbox", size: 0, isDir: true }];
+          }
+          return [{ path: "D:/Inbox/a.psd", name: "a.psd", size: 12, isDir: false }];
+        },
+      },
+    };
+    try {
+      const picked = await desktopCommands.pickPluginFiles("Pick files");
+      assert.equal(picked[0].path, "D:/Inbox/a.psd");
+      const folder = await desktopCommands.pickPluginFolder("Scan folder");
+      assert.equal(folder[0].isDir, true);
+      const dropped = await desktopCommands.describeDroppedPaths(["D:/Inbox/a.psd"]);
+      assert.equal(dropped[0].name, "a.psd");
+      assert.deepEqual(calls, [
+        { cmd: "pick_plugin_files", args: { title: "Pick files" } },
+        { cmd: "pick_plugin_folder", args: { title: "Scan folder" } },
+        { cmd: "describe_dropped_paths", args: { paths: ["D:/Inbox/a.psd"] } },
+      ]);
+    } finally {
+      if (prevWindow === undefined) delete g.window;
+      else g.window = prevWindow;
+    }
+  });
+
+  it("opens archive files through the default-app command", async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    const g = globalThis as unknown as { window?: unknown };
+    const prevWindow = g.window;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          return null;
+        },
+      },
+    };
+    try {
+      assert.equal(isTauriDesktop(), true);
+      await desktopCommands.openArchive("D:/Vault/Pack_v2.7z");
+      assert.deepEqual(calls, [
+        { cmd: "open_archive_in_default_app", args: { archivePath: "D:/Vault/Pack_v2.7z" } },
+      ]);
+    } finally {
+      if (prevWindow === undefined) delete g.window;
+      else g.window = prevWindow;
+    }
+  });
+
+  it("invokes Kaelovun settings, history, session, and reveal commands with expected payloads", async () => {
+    const calls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    const g = globalThis as unknown as { window?: unknown };
+    const prevWindow = g.window;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          calls.push({ cmd, args });
+          return { ok: true };
+        },
+      },
+    };
+    try {
+      await desktopCommands.kaelovunGetSettings();
+      await desktopCommands.kaelovunApplySettings({ AFTER_CONVERT: "keep" }, false);
+      await desktopCommands.kaelovunApplySettings({}, true);
+      await desktopCommands.kaelovunGetNameHistory();
+      await desktopCommands.kaelovunAddNameHistory("Brand Kit");
+      await desktopCommands.pauseKaelovunSession();
+      await desktopCommands.resumeKaelovunSession();
+      await desktopCommands.revealPathInFileManager("D:/Vault/Pack.7z");
+      assert.deepEqual(calls, [
+        { cmd: "kaelovun_get_settings", args: undefined },
+        {
+          cmd: "kaelovun_apply_settings",
+          args: { values: { AFTER_CONVERT: "keep" }, reset: false },
+        },
+        { cmd: "kaelovun_apply_settings", args: { values: {}, reset: true } },
+        { cmd: "kaelovun_get_name_history", args: undefined },
+        { cmd: "kaelovun_add_name_history", args: { name: "Brand Kit" } },
+        { cmd: "pause_kaelovun_session", args: undefined },
+        { cmd: "resume_kaelovun_session", args: undefined },
+        { cmd: "reveal_path_in_file_manager", args: { filePath: "D:/Vault/Pack.7z" } },
+      ]);
+    } finally {
+      if (prevWindow === undefined) delete g.window;
+      else g.window = prevWindow;
+    }
   });
 });

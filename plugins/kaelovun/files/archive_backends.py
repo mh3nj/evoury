@@ -133,7 +133,7 @@ class ToolLocator:
             return self._sevenzip
         candidates: List[Path] = []
         if self.prefs.sevenzip_path:
-            candidates.append(self.prefs.sevenzip_path)
+            candidates.append(Path(self.prefs.sevenzip_path))
         for folder in self._vendor_dirs():
             for exe in ("7z.exe", "7zz.exe", "7z", "7zz"):
                 candidates.append(folder / exe)
@@ -149,7 +149,7 @@ class ToolLocator:
         found = shutil.which("7za")
         if found:
             candidates.append(Path(found))
-        self._sevenzip = next((c for c in candidates if _is_file(c)), None)
+        self._sevenzip = _first_executable(candidates)
         return self._sevenzip
 
     def rar(self) -> Optional[Path]:
@@ -158,11 +158,11 @@ class ToolLocator:
         candidates: List[Path] = []
         for p in (self.prefs.rar_path, self.prefs.rar_gui_path):
             if p:
-                candidates.append(p)
+                candidates.append(Path(p))
         found = shutil.which("rar")
         if found:
             candidates.append(Path(found))
-        self._rar = next((c for c in candidates if _is_file(c)), None)
+        self._rar = _first_executable(candidates)
         return self._rar
 
 
@@ -171,6 +171,66 @@ def _is_file(path: Path) -> bool:
         return Path(path).is_file()
     except OSError:
         return False
+
+
+def resolve_shim_target(path: Path) -> Optional[Path]:
+    """Return the real executable behind a Scoop shim (``name.exe`` + ``name.shim``).
+
+    Scoop puts a launcher shim on PATH whose sibling ``.shim`` text file points at
+    the real program (for example ``C:\\Users\\me\\scoop\\apps\\7zip\\current\\7z.exe``).
+    Launching the shim from a headless sidecar has occasionally failed with
+    ``Shim: Could not create process``, so Kaelovun resolves the target and calls
+    the real executable directly whenever possible.
+    """
+    try:
+        candidate = Path(path)
+        shim = candidate.with_suffix(".shim")
+        if not shim.is_file():
+            return None
+        text = shim.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    target = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";", "[")):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep or key.strip().lower() != "path":
+            continue
+        value = value.strip().strip('"').strip("'").strip()
+        if value:
+            target = value
+            break
+    if not target:
+        return None
+    try:
+        resolved = Path(os.path.expandvars(os.path.expanduser(target)))
+        if not resolved.is_absolute():
+            resolved = shim.parent / resolved
+        if _is_file(resolved):
+            return resolved
+    except OSError:
+        return None
+    return None
+
+
+def _resolve_executable(path: Path) -> Path:
+    target = resolve_shim_target(path)
+    return target if target is not None else Path(path)
+
+
+def _first_executable(candidates: Iterable[Path]) -> Optional[Path]:
+    seen = set()
+    for candidate in candidates:
+        resolved = _resolve_executable(candidate)
+        key = os.path.normcase(str(resolved))
+        if key in seen:
+            continue
+        seen.add(key)
+        if _is_file(resolved):
+            return resolved
+    return None
 
 
 # ──────────────────────────────────────────────────────────────
@@ -426,8 +486,8 @@ class SevenZip:
     def __init__(self, exe: Path):
         self.exe = Path(exe)
 
-    def _argv(self, command: str, *switches: str) -> list:
-        return [str(self.exe), command, "-y", "-sccUTF-8", *switches]
+    def _argv(self, command: str, *switches: str, exe: Optional[Path] = None) -> list:
+        return [str(exe or self.exe), command, "-y", "-sccUTF-8", *switches]
 
     def list(self, archive: Path, password: Optional[str] = None,
              cancel: CancelCb = None) -> Tuple[dict, List[ArchiveEntry]]:
@@ -485,8 +545,16 @@ class SevenZip:
                 targets = [f"@{list_file}"]
             # No "--" here: it would stop 7z from treating @listfile as a list.
             # The output path is made absolute so it can't be mistaken for a switch.
-            res = run_tool(self._argv("a", *switches) + [str(Path(output).absolute())] + targets,
+            args = [str(Path(output).absolute())] + targets
+            res = run_tool(self._argv("a", *switches) + args,
                            cwd=work_dir, progress=progress, cancel=cancel)
+            if res.returncode != 0 and _is_shim_launch_failure(res):
+                target = resolve_shim_target(self.exe)
+                if target and os.path.normcase(str(target)) != os.path.normcase(str(self.exe)):
+                    # Start clean in case the failed shim left a partial archive behind.
+                    _unlink_quietly(output)
+                    res = run_tool(self._argv("a", *switches, exe=target) + args,
+                                   cwd=work_dir, progress=progress, cancel=cancel)
         finally:
             _remove_quietly(list_file)
         if res.returncode != 0:
@@ -502,6 +570,15 @@ def _tail(res: ToolResult, lines: int = 6) -> str:
     text = (res.stderr.strip() or res.stdout.strip())
     parts = [p for p in text.splitlines() if p.strip()]
     return " | ".join(parts[-lines:]) if parts else "(no output)"
+
+
+def _is_shim_launch_failure(res: ToolResult) -> bool:
+    """True when a Scoop shim reported that it could not launch its target."""
+    text = (res.stderr or "") + "\n" + (res.stdout or "")
+    low = text.lower()
+    return "shim:" in low and (
+        "could not create process" in low or "could not determine if target" in low
+    )
 
 
 def _write_list_file(names: Iterable[str]) -> Path:

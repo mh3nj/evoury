@@ -28,6 +28,7 @@ class JobStatus(Enum):
     GENERATING_PREVIEW = "generating_preview"
     DONE = "done"
     FAILED = "failed"
+    SKIPPED = "skipped"
 
 
 class Job:
@@ -43,6 +44,8 @@ class Job:
         # Archive/package processing
         self.is_archive = False
         self.archive_metadata = None
+        # Root folder when this job came from a recursive folder scan.
+        self.tracking_folder = None
         self.extracted_root = None
         self.package_files: List[Path] = []
         self.workspace_dir = None

@@ -1,39 +1,98 @@
 # Dependencies
 node_modules/
 
-# Frontend build output and generated server output
+# Frontend build output, caches, and generated files
 dist/
 coverage/
+.nyc_output/
+*.tsbuildinfo
+vite.config.*.timestamp-*
 server.js
+.vite/
+.turbo/
+.cache/
 
 # Rust build output
 target/
 
-# Tauri generated schemas and compiled sidecar binaries
+# Tauri generated schemas, compiled sidecars, and bundled installers
 src-tauri/gen/
 src-tauri/binaries/
+src-tauri/target/
+src-tauri/.tauri/
+*.msi
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm
 
 # Local environment files
 .env
 .env.*
 !.env.example
+!.env.example.*
+*.local
 
-# Local catalog and database files
+# Local catalog, database, and archive files
 evoury-catalog.json
 evoury.db
 evoury.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite3-journal
 
-# Logs and OS files
+# Python caches, virtual environments, and packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.venv/
+venv/
+env/
+.eggs/
+*.egg-info/
+*.egg
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# Test and tool caches
+.playwright/
+playwright-report/
+test-results/
+blob-report/
+
+# Logs, OS files, and temporary files
+logs/
 *.log
+*.tmp
+*.bak
+*.orig
 .DS_Store
+._*
+.Spotlight-V100/
+.Trashes/
 Thumbs.db
+ehthumbs.db
 Desktop.ini
+$RECYCLE.BIN/
 
 # Editor settings
 .vscode/
 .idea/
+*.iml
+.history/
 *.swp
 *.swo
+*~
 
 # Kaelovun plugin build output and local runtime data
 plugins/kaelovun/build/
@@ -42,16 +101,19 @@ plugins/kaelovun/data/
 plugins/kaelovun/release/
 plugins/kaelovun/tmp/
 plugins/kaelovun/temp/
+plugins/kaelovun/logs/
 plugins/kaelovun/config.py
+plugins/kaelovun/.kaelovun_state.json
 plugins/kaelovun/.pytest_cache/
+plugins/kaelovun/.mypy_cache/
+plugins/kaelovun/.ruff_cache/
 plugins/kaelovun/.venv/
 plugins/kaelovun/venv/
+plugins/kaelovun/env/
 plugins/kaelovun/**/__pycache__/
 plugins/kaelovun/**/*.py[cod]
 
-# Release artifacts and installers
-*.msi
-*.exe
+# Archives and release artifacts
 *.zip
 *.7z
 *.rar

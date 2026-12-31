@@ -173,41 +173,86 @@ class AssetStateManager:
         state["interrupted_at"] = None
         self.save_state(folder, state)
 
+    ARCHIVE_SUFFIXES = (
+        ".rar", ".7z", ".zip", ".tar", ".tar.gz", ".tgz",
+        ".tar.bz2", ".tbz2", ".tar.xz", ".txz",
+    )
+
     def get_pending_files(self, folder: Path, scannable_files: list) -> list:
         """
         Return files that need processing.
 
-        A file needs processing if:
-        - The folder was never processed before
-        - The folder was interrupted (any file pending)
-        - The state says the file was completed AND the .rar archive exists on disk
-
-        Returns list of Job tuples for pending files.
+        A file is skipped when the state says it completed and its archive
+        still exists next to the source (or in the folder), or when a
+        same-stem archive already exists beside the source. Output archives
+        from an earlier run are skipped even though they look like archive
+        inputs, and newly added files are always picked up. Anything with a
+        failed or missing state stays pending.
         """
         state = self.load_state(folder)
+        files_state = state.get("files") or {}
         pending = []
+
         existing_archives = set()
+        for path in folder.rglob("*"):
+            if not path.is_file():
+                continue
+            lower = path.name.lower()
+            if lower.endswith(self.ARCHIVE_SUFFIXES):
+                existing_archives.add(lower)
 
-        # Check for existing .rar archives in the folder
-        for f in folder.rglob("*.rar"):
-            existing_archives.add(f.name)
-
-        # If folder was completed and there are .rar files, skip all
-        if state["status"] == "completed" and existing_archives:
-            return []
+        completed_outputs = set()
+        for entry in files_state.values():
+            if isinstance(entry, dict) and entry.get("status") == "completed":
+                archive_name = entry.get("archive")
+                if archive_name:
+                    completed_outputs.add(str(archive_name).lower())
 
         for item in scannable_files:
-            filename = item.source_file.name
-            file_state = state["files"].get(filename)
+            source = item.source_file
+            filename = source.name
+            try:
+                relative_key = source.relative_to(folder).as_posix()
+            except ValueError:
+                relative_key = filename
+            file_state = files_state.get(relative_key) or files_state.get(filename)
+            if not getattr(item, "is_archive", False):
+                # Archive entries carry is_archive=True; a few callers build
+                # bare Job objects for archive files, so detect them too.
+                is_archive_input = bool(
+                    getattr(item, "archive_metadata", None)
+                    or source.name.lower().endswith(self.ARCHIVE_SUFFIXES)
+                )
+            else:
+                is_archive_input = True
 
-            # If state says completed AND archive exists, skip
-            if file_state and file_state["status"] == "completed":
-                archive_name = file_state.get("archive")
-                if archive_name and archive_name in existing_archives:
+            if is_archive_input:
+                # Archives produced by Kaelovun are recorded in the state
+                # file. Do not feed them back in as new packages.
+                if filename.lower() in completed_outputs:
                     continue
+                if isinstance(file_state, dict) and file_state.get("status") == "completed":
+                    archive_name = file_state.get("archive")
+                    if archive_name:
+                        adjacent = source.parent / str(archive_name)
+                        if adjacent.exists() or str(archive_name).lower() in existing_archives:
+                            continue
+                pending.append(item)
+                continue
 
-            # If archive already exists on disk (from previous run), skip
-            if item.source_file.stem + ".rar" in existing_archives:
+            if isinstance(file_state, dict) and file_state.get("status") == "completed":
+                archive_name = file_state.get("archive")
+                if archive_name:
+                    adjacent = source.parent / str(archive_name)
+                    if adjacent.exists() or str(archive_name).lower() in existing_archives:
+                        continue
+
+            # If a same-stem archive already exists beside the source (from a
+            # previous run before state tracking existed), skip the source.
+            if any(
+                (source.parent / (source.stem + ext)).exists()
+                for ext in (".rar", ".7z", ".zip")
+            ):
                 continue
 
             pending.append(item)

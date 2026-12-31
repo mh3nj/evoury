@@ -225,12 +225,22 @@ export interface WorkstationPreset {
   stackVersions: boolean;
 }
 
+export interface ConvertDefaults {
+  onlyIfSmaller: boolean;
+  recursive: boolean;
+  paranoid: boolean;
+  outputDir: string;
+}
+
 export interface UnifiedArchivePrefs {
   engine: KaelovunEngine;
   format: "rar" | "7z" | "zip" | "smallest";
   level: ArchiveLevel;
   solid: SolidMode;
   dictMb: number;
+  recoveryPct: number;
+  storePrecompressed: boolean;
+  test: boolean;
   verify: VerifyLevel;
   writeSidecar: boolean;
   exportPreviews: boolean;
@@ -238,6 +248,54 @@ export interface UnifiedArchivePrefs {
   autoWatchInbox: boolean;
   scheduleIntegrityHours: number;
   keepOriginalOnConvert: boolean;
+  afterConvert: "keep" | "recycle";
+  namingMode: "manual" | "automation";
+  maxExtractGb: number;
+  maxRatio: number;
+  ratioFloorMb: number;
+  maxFiles: number;
+  threads: number;
+  sevenzipPath: string;
+  workspacePath: string;
+  noCleanup: boolean;
+  convertDefaults: ConvertDefaults;
+}
+
+export interface ConvertRunOptions {
+  inputs: string[];
+  target: "7z" | "rar" | "zip" | "smallest";
+  level: ArchiveLevel;
+  verify: VerifyLevel;
+  writeSidecar: boolean;
+  original: "keep" | "recycle";
+  onlyIfSmaller: boolean;
+  recursive: boolean;
+  password: string;
+  dryRun: boolean;
+  outputDir: string;
+  noCleanup: boolean;
+}
+
+export interface KaelovunReport {
+  jobId: string;
+  timestamp: string;
+  name: string;
+  assetName?: string;
+  source: string;
+  archive: string | null;
+  format: string;
+  targetFormat?: string;
+  sourceBytes: number;
+  archiveBytes: number;
+  transformed: number;
+  files: number;
+  seconds: number;
+  retries: number;
+  warnings: string[];
+  ok: boolean;
+  status?: string;
+  detail?: string;
+  message?: string;
 }
 
 export interface InboxItem {
@@ -249,7 +307,11 @@ export interface InboxItem {
   ext: string;
   detectedType: "design" | "archive" | "folder" | "image" | "unknown";
   addedAt: string;
-  status: "queued" | "processing" | "awaiting_name" | "completed" | "failed";
+  status: "queued" | "processing" | "awaiting_name" | "completed" | "failed" | "skipped";
+  /** Last error message when status is failed (or a warning note). */
+  error?: string;
+  /** Short result note (output archive name/summary) after completion. */
+  result?: string;
 }
 
 export interface KaelovunEvent {
@@ -264,6 +326,10 @@ export interface KaelovunEvent {
     | "health"
     | "plan_item"
     | "verify_result"
+    | "report"
+    | "queue_paused"
+    | "queue_resumed"
+    | "cancelled"
     | "summary";
   jobId: string;
   timestamp: string;
@@ -273,16 +339,35 @@ export interface KaelovunEvent {
   assetName?: string;
   defaultName?: string;
   sourceFile?: string;
+  source?: string;
   previewUrl?: string;
+  previewThumbUrl?: string;
   detectedFiles?: { path: string; size: number; category: FileCategory }[];
   format?: ArchiveFormat;
+  targetFormat?: string;
+  level?: string;
+  verify?: string;
+  willWriteSidecar?: boolean;
   sourceBytes?: number;
   archiveBytes?: number;
+  archive?: string | null;
+  output?: string | null;
+  fileCount?: number;
+  transformed?: number;
+  files?: number;
+  seconds?: number;
+  retries?: number;
+  warnings?: string[];
+  status?: string;
+  detail?: string;
+  path?: string;
+  paused?: boolean;
   ok?: boolean;
   checks?: { name: string; ok: boolean; detail: string }[];
   summary?: {
     processed: number;
     failed: number;
+    skipped?: number;
     warnings: number;
     savedBytes: number;
     durationSec: number;

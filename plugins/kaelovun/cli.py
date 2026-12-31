@@ -84,9 +84,9 @@ Check archives / engines:
                        help="Do not write .kaelovun.json sidecars")
 
     conv = parser.add_argument_group("convert / verify existing archives")
-    conv.add_argument("--convert-to", choices=("7z", "rar", "zip"), metavar="FORMAT",
+    conv.add_argument("--convert-to", choices=("7z", "rar", "zip", "smallest"), metavar="FORMAT",
                       help="Convert the given archives (or every archive in the given "
-                           "folders) to FORMAT: 7z, rar or zip")
+                           "folders) to FORMAT: 7z, rar, zip or smallest")
     conv.add_argument("--original", choices=("keep", "recycle"), default="keep",
                       help="What to do with the original after a verified conversion "
                            "(recycle = Recycle Bin, never a permanent delete). Default: keep")
@@ -111,7 +111,13 @@ Check archives / engines:
                         help="Probe Adobe/Affinity engines and archiver backends")
     parser.add_argument("--interactive-name", action="store_true",
                         help="During --json processing, pause at awaiting_name for stdin JSON naming")
+    parser.add_argument("--session", action="store_true",
+                        help="Stay alive and accept JSON job commands on stdin (Evoury batch queue)")
     parser.add_argument("--version", action="version", version=f"Kaelovun {VERSION}")
+    parser.add_argument("--get-settings", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--apply-settings", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--get-name-history", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--add-name-history", metavar="NAME", help=argparse.SUPPRESS)
     return parser
 
 
@@ -179,6 +185,7 @@ def _emit_summary(processor, started):
         summary={
             "processed": int(getattr(processor, "_processed", 0) or 0),
             "failed": int(getattr(processor, "_failed", 0) or 0),
+            "skipped": int(getattr(processor, "_skipped", 0) or 0),
             "warnings": warnings,
             "savedBytes": saved,
             "durationSec": round(max(0.0, time.monotonic() - started), 2),
@@ -192,6 +199,7 @@ def _emit_totals(processed, failed, warnings, saved, started):
         summary={
             "processed": int(processed),
             "failed": int(failed),
+            "skipped": 0,
             "warnings": int(warnings),
             "savedBytes": int(max(0, saved)),
             "durationSec": round(max(0.0, time.monotonic() - started), 2),
@@ -210,6 +218,91 @@ def _quiet_console(logger):
 
 
 # ── Convert / verify modes ──────────────────────────────────────────────────
+
+def _settings_snapshot(config):
+    """Current stored overrides plus effective values (used by Evoury's settings sync)."""
+    from files.app_settings import AppSettings
+
+    stored = AppSettings(config.SETTINGS_FILE).load()
+    prefs = load_prefs(config)
+    profile = {
+        "format": prefs.format,
+        "level": prefs.level,
+        "solid": prefs.solid,
+        "dict_mb": prefs.dict_mb,
+        "recovery_pct": prefs.recovery_pct,
+        "store_precompressed": prefs.store_precompressed,
+        "threads": prefs.threads,
+        "test": prefs.test,
+        "verify": prefs.verify,
+        "write_sidecar": prefs.write_sidecar,
+        "export_previews": prefs.export_previews,
+        "max_extract_gb": prefs.max_extract_gb,
+        "max_ratio": prefs.max_ratio,
+        "ratio_floor_mb": prefs.ratio_floor_mb,
+        "max_files": prefs.max_files,
+    }
+    convert_defaults = getattr(config, "CONVERT_DEFAULTS", {}) or {}
+    effective = {
+        "ARCHIVE_PROFILE": profile,
+        "AFTER_CONVERT": getattr(config, "AFTER_CONVERT", "keep"),
+        "NAMING_MODE": getattr(config, "NAMING_MODE", "manual"),
+        "ENGINE": getattr(config, "ENGINE", "adobe"),
+        "THEME": getattr(config, "THEME", ""),
+        "CONVERT_DEFAULTS": {
+            "only_if_smaller": bool(convert_defaults.get("only_if_smaller", True)),
+            "recursive": bool(convert_defaults.get("recursive", True)),
+            "paranoid": bool(convert_defaults.get("paranoid", False)),
+            "output_dir": str(convert_defaults.get("output_dir") or ""),
+        },
+        "SEVENZIP_PATH": stored.get("SEVENZIP_PATH", ""),
+        "WORKSPACE_DIR": stored.get("WORKSPACE_DIR", ""),
+    }
+    return stored, effective
+
+
+def _handle_meta_modes(args, config, logger) -> int:
+    """Internal one-shot commands for settings and name-history persistence."""
+    import json as _json
+    from files.app_settings import AppSettings
+    from files.name_history import load_history, record_name
+
+    if getattr(args, "get_settings", False):
+        stored, effective = _settings_snapshot(config)
+        _emit("settings_state", stored=stored, effective=effective)
+        return 0
+    if getattr(args, "apply_settings", False):
+        try:
+            raw = sys.stdin.read()
+            payload = _json.loads(raw) if raw.strip() else {}
+            if not isinstance(payload, dict):
+                raise ValueError("settings payload must be a JSON object")
+        except Exception as exc:
+            _emit("error", message=f"Invalid settings payload: {exc}")
+            return 1
+        values = payload.get("values") if isinstance(payload.get("values"), dict) else {}
+        reset = bool(payload.get("reset"))
+        try:
+            AppSettings(config.SETTINGS_FILE).apply_settings(values, reset=reset)
+            apply_user = getattr(config, "_apply_user_settings", None)
+            if callable(apply_user):
+                apply_user()
+        except Exception as exc:
+            _emit("error", message=f"Could not save settings: {exc}")
+            return 1
+        stored, effective = _settings_snapshot(config)
+        _emit("settings_state", stored=stored, effective=effective)
+        return 0
+    if getattr(args, "get_name_history", False):
+        names = load_history(config.SETTINGS_FILE)
+        _emit("name_history", names=names)
+        return 0
+    if getattr(args, "add_name_history", None) is not None:
+        names = record_name(config.SETTINGS_FILE, args.add_name_history)
+        _emit("name_history", names=names)
+        return 0
+    return None
+
 
 def _password(args):
     if args.password:
@@ -282,8 +375,9 @@ def _write_converted_sidecar(config, logger, result, prefs):
     return write_sidecar(result.output, info)
 
 
-def run_convert(args, config, logger) -> int:
+def run_convert(args, config, logger, cancel=None) -> int:
     from pipeline.convert import ArchiveConverter, ConvertOptions
+    from pipeline.processor import AssetProcessor
 
     started = time.monotonic()
     if not args.input:
@@ -300,6 +394,8 @@ def run_convert(args, config, logger) -> int:
         return 1
 
     prefs = load_prefs(config)
+    effective_level = args.level or prefs.level
+    effective_verify = args.verify_level or prefs.verify
     opts = ConvertOptions(
         target=args.convert_to,
         level=args.level,
@@ -328,6 +424,7 @@ def run_convert(args, config, logger) -> int:
             except Exception as exc:
                 logger.warning(f"Could not write sidecar for {result.output}: {exc}")
         message = result.line()
+        out_format = result.output.suffix.lstrip(".") if result.output else args.convert_to
         _emit(
             "verify_result",
             source=str(result.source),
@@ -337,10 +434,16 @@ def run_convert(args, config, logger) -> int:
             status=result.status,
             detail=message,
             message=message,
-            format=(result.output.suffix.lstrip(".") if result.output else args.convert_to),
+            format=out_format,
+            targetFormat=args.convert_to,
+            level=effective_level,
+            verify=effective_verify,
+            willWriteSidecar=bool(prefs.write_sidecar),
             output=str(result.output) if result.output else None,
             sourceBytes=result.src_bytes,
             archiveBytes=result.out_bytes,
+            fileCount=int(getattr(result, "file_count", 0) or 0),
+            seconds=round(float(getattr(result, "seconds", 0.0) or 0.0), 2),
         )
         if result.status == "dry-run":
             _emit(
@@ -350,13 +453,39 @@ def run_convert(args, config, logger) -> int:
                 assetName=result.source.stem,
                 format=args.convert_to,
                 targetFormat=args.convert_to,
-                level=prefs.level,
-                verify=prefs.verify,
+                level=effective_level,
+                verify=effective_verify,
                 willWriteSidecar=prefs.write_sidecar,
                 sourceBytes=result.src_bytes,
                 archiveBytes=result.out_bytes,
                 ok=True,
                 message=message,
+            )
+        else:
+            report = {
+                "name": result.output.stem if result.output else result.source.stem,
+                "source": str(result.source),
+                "archive": str(result.output) if result.output else None,
+                "format": out_format,
+                "source_bytes": result.src_bytes,
+                "archive_bytes": result.out_bytes,
+                "files": int(getattr(result, "file_count", 0) or 0),
+                "transformed": 0,
+                "seconds": round(float(getattr(result, "seconds", 0.0) or 0.0), 2),
+                "retries": 0,
+                "warnings": [] if ok else [result.reason or message],
+            }
+            _emit(
+                "report",
+                **AssetProcessor._report_payload(
+                    report,
+                    ok=ok,
+                    status=result.status,
+                    detail=message,
+                    targetFormat=args.convert_to,
+                    output=str(result.output) if result.output else None,
+                    fileCount=int(getattr(result, "file_count", 0) or 0),
+                ),
             )
         if sidecar is not None:
             _emit(
@@ -371,7 +500,9 @@ def run_convert(args, config, logger) -> int:
 
     show, done = _progress_printer(args)
     try:
-        results = converter.convert_many(targets, opts, progress=show, on_result=on_result)
+        results = converter.convert_many(
+            targets, opts, progress=show, cancel=cancel, on_result=on_result,
+        )
     except KeyboardInterrupt:
         done()
         logger.warning("Interrupted. Originals were not touched.")
@@ -541,6 +672,14 @@ def run_cli(args: argparse.Namespace) -> int:
         print("config.py not found. Run: copy config.example.py config.py")
         return 1
 
+    if getattr(args, "session", False):
+        if not args.json:
+            print("--session requires --json")
+            return 2
+        logger = Logger(config)
+        from cli_session import run_session
+        return run_session(config, logger)
+
     if args.engine and args.engine != "auto":
         config.ENGINE = args.engine
     if args.max_depth:
@@ -558,6 +697,13 @@ def run_cli(args: argparse.Namespace) -> int:
         from cli_json import clear_current_emitter
         clear_current_emitter()
     logger.info("Kaelovun CLI started.")
+
+    meta_rc = _handle_meta_modes(args, config, logger)
+    if meta_rc is not None:
+        if args.json:
+            from cli_json import clear_current_emitter
+            clear_current_emitter()
+        return meta_rc
 
     mode = "process"
     if args.health:
@@ -664,6 +810,7 @@ def _run_process(args, config, logger) -> int:
         sources = session.failed_jobs()
         if not sources:
             logger.info("No incomplete jobs from last session")
+            _emit("warning", message="No incomplete jobs from last session")
             _emit_totals(0, 0, 0, 0, started)
             return 0
         jobs = [Job(source) for source in sources]

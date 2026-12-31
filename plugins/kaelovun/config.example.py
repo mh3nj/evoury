@@ -13,9 +13,36 @@ Setup on a new machine:
 """
 
 import glob
+import os
+import sys
 from pathlib import Path
 
 from files.app_settings import AppSettings
+
+
+def resolve_data_dir(base_dir: Path) -> Path:
+    """Return the writable directory for logs, settings, and sessions.
+
+    PyInstaller one-file builds extract the package into a temporary ``_MEI``
+    directory that is deleted on exit, so frozen runs must not keep data beside
+    ``__file__``. They use a stable per-user directory instead. Set
+    ``KAELOVUN_DATA_DIR`` to override either mode (used by tests and portable
+    setups).
+    """
+    override = os.environ.get("KAELOVUN_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+    if getattr(sys, "frozen", False):
+        if os.name == "nt":
+            root = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+            if root:
+                return Path(root) / "Kaelovun" / "data"
+        else:
+            root = os.environ.get("XDG_DATA_HOME")
+            if root:
+                return Path(root) / "kaelovun" / "data"
+            return Path.home() / ".local" / "share" / "kaelovun" / "data"
+    return base_dir / "data"
 
 
 class Config:
@@ -23,8 +50,12 @@ class Config:
     def __init__(self):
 
         self.BASE_DIR = Path(__file__).parent
-        self.DATA_DIR = self.BASE_DIR / "data"
-        self.DATA_DIR.mkdir(exist_ok=True)
+        self.DATA_DIR = resolve_data_dir(self.BASE_DIR)
+        try:
+            self.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            self.DATA_DIR = self.BASE_DIR / "data"
+            self.DATA_DIR.mkdir(parents=True, exist_ok=True)
 
         self.SESSION_FILE = self.DATA_DIR / "session.json"
         self.LOG_FILE = self.DATA_DIR / "kaelovun.log"
@@ -91,11 +122,17 @@ class Config:
 
         self.PREVIEW_WIDTH = 2000
         self.PREVIEW_HEIGHT = 2000
+        self.PREVIEW_FORMAT = "AVIF"
         self.AVIF_QUALITY = 90
         self.AVIF_SPEED = 6
         self.THUMB_WIDTH = 400
         self.THUMB_HEIGHT = 400
+        self.THUMB_FORMAT = "AVIF"
         self.THUMB_QUALITY = 70
+
+        # One-run overrides from the CLI (--format, --level, --verify, ...).
+        # Empty unless the CLI applies flags for a single run.
+        self.ARCHIVE_OVERRIDES = {}
 
         # Only the drive holding the source folder is ever written to
         # (PNG/AVIF previews + final RAR live next to the source).
@@ -141,6 +178,16 @@ class Config:
         # What the Convert window does with a verified result's original:
         # "keep" (default) or "recycle" (move it to the Recycle Bin).
         self.AFTER_CONVERT = "keep"
+        self.NAMING_MODE = "manual"
+        self.CONVERT_DEFAULTS = {
+            "only_if_smaller": True,
+            "recursive": True,
+            "paranoid": False,
+            "output_dir": "",
+        }
+        # Optional explicit tool/scratch overrides (None = auto-detect).
+        self.SEVENZIP_PATH = None
+        self.WORKSPACE_DIR = None
 
         # Locate the JSX scripts folder across all deployment layouts:
         # dev source tree, PyInstaller _internal (with datas), or a plain
@@ -149,14 +196,49 @@ class Config:
 
         # Machine-local overrides from the Settings dialog win over
         # every default above. Missing/invalid values fall back silently.
+        # Keep a pristine snapshot so re-applying settings (the long-lived
+        # Evoury session reloads them before each job) can drop cleared keys.
+        self._snapshot_user_defaults()
         self._apply_user_settings()
 
+    _SNAPSHOT_KEYS = (
+        "ENGINE", "THEME", "AFTER_CONVERT", "NAMING_MODE",
+        "SUPPORTED_SOURCE_EXTENSIONS", "PREVIEW_FORMAT", "THUMB_FORMAT",
+        "PHOTOSHOP_PATH", "ILLUSTRATOR_PATH", "WINRAR_PATH",
+        "WINRAR_GUI_PATH", "AFFINITY_PATH", "SEVENZIP_PATH", "WORKSPACE_DIR",
+        "PREVIEW_WIDTH", "PREVIEW_HEIGHT", "AVIF_QUALITY", "AVIF_SPEED",
+        "THUMB_WIDTH", "THUMB_HEIGHT", "THUMB_QUALITY",
+        "MINIMUM_FREE_SPACE_GB", "ADOBE_STARTUP_WAIT", "ADOBE_RECOVERY_WAIT",
+        "AFFINITY_MCP_PORT", "AFFINITY_STARTUP_WAIT", "AFFINITY_RECOVERY_WAIT",
+        "AFFINITY_RESTART_EVERY", "DOCUMENT_TIMEOUT", "MAX_RETRIES",
+        "MAX_ARCHIVE_DEPTH", "ARCHIVE_PROFILE", "CONVERT_DEFAULTS",
+    )
+
+    def _snapshot_user_defaults(self):
+        defaults = {}
+        for key in self._SNAPSHOT_KEYS:
+            value = getattr(self, key)
+            if isinstance(value, dict):
+                value = dict(value)
+            elif isinstance(value, list):
+                value = list(value)
+            defaults[key] = value
+        self._user_defaults = defaults
+
     def _apply_user_settings(self):
+        defaults = getattr(self, "_user_defaults", None)
+        if defaults:
+            for key, value in defaults.items():
+                if isinstance(value, dict):
+                    value = dict(value)
+                elif isinstance(value, list):
+                    value = list(value)
+                setattr(self, key, value)
         overrides = AppSettings(self.SETTINGS_FILE).load()
-        if not overrides:
-            return
         path_keys = {"PHOTOSHOP_PATH", "ILLUSTRATOR_PATH", "WINRAR_PATH",
-                     "WINRAR_GUI_PATH", "AFFINITY_PATH"}
+                     "WINRAR_GUI_PATH", "AFFINITY_PATH",
+                     "SEVENZIP_PATH", "WORKSPACE_DIR"}
+        format_keys = {"PREVIEW_FORMAT", "THUMB_FORMAT"}
         int_keys = {"PREVIEW_WIDTH", "PREVIEW_HEIGHT", "AVIF_QUALITY",
                     "AVIF_SPEED", "THUMB_WIDTH", "THUMB_HEIGHT",
                     "THUMB_QUALITY", "MINIMUM_FREE_SPACE_GB",
@@ -165,14 +247,18 @@ class Config:
                     "AFFINITY_RECOVERY_WAIT", "AFFINITY_RESTART_EVERY",
                     "DOCUMENT_TIMEOUT", "MAX_RETRIES", "MAX_ARCHIVE_DEPTH"}
         for key, value in overrides.items():
-            if key in path_keys and isinstance(value, str) and value:
-                setattr(self, key, Path(value))
+            if key in path_keys and isinstance(value, str) and value.strip():
+                setattr(self, key, Path(value.strip()))
             elif key == "ENGINE" and value in ("adobe", "affinity"):
                 self.ENGINE = value
             elif key == "THEME" and isinstance(value, str) and value.strip():
                 self.THEME = value
             elif key == "AFTER_CONVERT" and value in ("keep", "recycle"):
                 self.AFTER_CONVERT = value
+            elif key == "NAMING_MODE" and value in ("manual", "automation"):
+                self.NAMING_MODE = value
+            elif key in format_keys and isinstance(value, str) and value.strip():
+                setattr(self, key, value.strip().upper())
             elif key in int_keys:
                 try:
                     setattr(self, key, int(value))
@@ -184,6 +270,13 @@ class Config:
                     self.SUPPORTED_SOURCE_EXTENSIONS = cleaned
             elif key == "ARCHIVE_PROFILE" and isinstance(value, dict):
                 self.ARCHIVE_PROFILE.update(value)
+            elif key == "CONVERT_DEFAULTS" and isinstance(value, dict):
+                self.CONVERT_DEFAULTS = {
+                    "only_if_smaller": bool(value.get("only_if_smaller", True)),
+                    "recursive": bool(value.get("recursive", True)),
+                    "paranoid": bool(value.get("paranoid", False)),
+                    "output_dir": str(value.get("output_dir") or ""),
+                }
         # The MCP URL always follows the (possibly overridden) host/port.
         self.AFFINITY_MCP_URL = self._mcp_url()
 

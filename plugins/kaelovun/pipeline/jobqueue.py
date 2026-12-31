@@ -16,10 +16,11 @@ import threading
 
 class JobQueue:
 
-    def __init__(self, processor, logger, session=None):
+    def __init__(self, processor, logger, session=None, close_apps_on_finish=True):
         self.processor = processor
         self.logger = logger
         self.session = session
+        self.close_apps_on_finish = close_apps_on_finish
         self.jobs = []
         self.thread = None
         self._lock = threading.Lock()
@@ -122,7 +123,8 @@ class JobQueue:
             self.logger.info("=" * 50)
             self.logger.info(self.processor.get_summary())
             self.logger.info("=" * 50)
-            self._close_apps()
+            if self.close_apps_on_finish:
+                self._close_apps()
             self.finished.set()
 
     def _close_apps(self):

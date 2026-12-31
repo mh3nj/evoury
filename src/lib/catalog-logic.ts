@@ -629,10 +629,11 @@ export function matchesDominantColor(asset: Asset, filterHex: string, threshold 
   );
 }
 
-/** Symmetric weighted similarity (0..1) between two dominant-color palettes. */
-export function paletteSimilarity(colorsA: string[], colorsB: string[]): number {
-  const a = colorsA.map(normalizeHexColor).filter((c): c is string => c !== null).slice(0, 8);
-  const b = colorsB.map(normalizeHexColor).filter((c): c is string => c !== null).slice(0, 8);
+function normalizePaletteColors(colors: string[]): string[] {
+  return colors.map(normalizeHexColor).filter((c): c is string => c !== null).slice(0, 8);
+}
+
+function paletteSimilarityPrepared(a: string[], b: string[]): number {
   if (a.length === 0 || b.length === 0) return 0;
   const directional = (from: string[], to: string[]): number => {
     let weighted = 0;
@@ -652,6 +653,11 @@ export function paletteSimilarity(colorsA: string[], colorsB: string[]): number 
   return (directional(a, b) + directional(b, a)) / 2;
 }
 
+/** Symmetric weighted similarity (0..1) between two dominant-color palettes. */
+export function paletteSimilarity(colorsA: string[], colorsB: string[]): number {
+  return paletteSimilarityPrepared(normalizePaletteColors(colorsA), normalizePaletteColors(colorsB));
+}
+
 function normalizedNameStem(name: string): string {
   let stem = name.trim().toLowerCase().replace(/\.[a-z0-9]{2,5}$/i, "");
   // Strip stacked version/copy suffixes so "Hero v2 copy" aligns with "Hero v1".
@@ -666,42 +672,46 @@ function normalizedNameStem(name: string): string {
   return stem.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-/** Name similarity (0..1) aware of version suffixes and word/bigram overlap. */
-export function nameSimilarity(a: string, b: string): number {
-  const sa = normalizedNameStem(a);
-  const sb = normalizedNameStem(b);
+interface PreparedName {
+  stem: string;
+  tokens: Set<string>;
+  bigrams: Map<string, number>;
+  versionKey: string | null;
+}
+
+function prepareName(name: string): PreparedName {
+  const stem = normalizedNameStem(name);
+  const version = parseVersionInfo(name);
+  const tokens = new Set(stem.split(" ").filter(Boolean));
+  const bigrams = new Map<string, number>();
+  const compact = stem.replace(/\s+/g, " ");
+  for (let i = 0; i < compact.length - 1; i++) {
+    const bg = compact.slice(i, i + 2);
+    bigrams.set(bg, (bigrams.get(bg) ?? 0) + 1);
+  }
+  return { stem, tokens, bigrams, versionKey: version.stackKey || null };
+}
+
+function nameSimilarityPrepared(a: PreparedName, b: PreparedName): number {
+  const sa = a.stem;
+  const sb = b.stem;
   if (!sa || !sb) return 0;
   if (sa === sb) return 1;
-  const va = parseVersionInfo(a);
-  const vb = parseVersionInfo(b);
-  if (va.stackKey && vb.stackKey && va.stackKey === vb.stackKey) return 0.97;
+  if (a.versionKey && b.versionKey && a.versionKey === b.versionKey) return 0.97;
 
-  const tokensA = new Set(sa.split(" ").filter(Boolean));
-  const tokensB = new Set(sb.split(" ").filter(Boolean));
   let shared = 0;
-  tokensA.forEach((tok) => {
-    if (tokensB.has(tok)) shared++;
+  a.tokens.forEach((tok) => {
+    if (b.tokens.has(tok)) shared++;
   });
-  const dice = (2 * shared) / Math.max(1, tokensA.size + tokensB.size);
+  const dice = (2 * shared) / Math.max(1, a.tokens.size + b.tokens.size);
 
-  const bigramCounts = (value: string): Map<string, number> => {
-    const compact = value.replace(/\s+/g, " ");
-    const map = new Map<string, number>();
-    for (let i = 0; i < compact.length - 1; i++) {
-      const bg = compact.slice(i, i + 2);
-      map.set(bg, (map.get(bg) ?? 0) + 1);
-    }
-    return map;
-  };
-  const bgA = bigramCounts(sa);
-  const bgB = bigramCounts(sb);
   let overlap = 0;
   let totalBg = 0;
-  bgA.forEach((count, bg) => {
-    overlap += Math.min(count, bgB.get(bg) ?? 0);
+  a.bigrams.forEach((count, bg) => {
+    overlap += Math.min(count, b.bigrams.get(bg) ?? 0);
   });
-  bgA.forEach((count) => { totalBg += count; });
-  bgB.forEach((count) => { totalBg += count; });
+  a.bigrams.forEach((count) => { totalBg += count; });
+  b.bigrams.forEach((count) => { totalBg += count; });
   const bigramDice = totalBg > 0 ? (2 * overlap) / totalBg : 0;
 
   const minLen = Math.min(sa.length, sb.length);
@@ -710,6 +720,11 @@ export function nameSimilarity(a: string, b: string): number {
     sa.startsWith(sb) || sb.startsWith(sa) ? Math.min(1, minLen / Math.max(1, maxLen)) : 0;
 
   return Math.max(0, Math.min(1, 0.55 * dice + 0.35 * bigramDice + 0.1 * prefixBoost));
+}
+
+/** Name similarity (0..1) aware of version suffixes and word/bigram overlap. */
+export function nameSimilarity(a: string, b: string): number {
+  return nameSimilarityPrepared(prepareName(a), prepareName(b));
 }
 
 function crcSignatureFor(asset: Asset): string {
@@ -814,104 +829,218 @@ export function inferArchiveFormat(ext: string): ArchiveFormat {
  *  - dominant palette similarity
  *  - version-aware name similarity (same folder carries extra weight)
  */
+interface PreparedStackAsset {
+  asset: Asset;
+  sig: string;
+  phash: string;
+  phashLower: string;
+  hasPhash: boolean;
+  hasPalette: boolean;
+  palette: string[];
+  folderLower: string;
+  name: PreparedName;
+}
+
+interface StackPairScore {
+  similarity: number;
+  sameCrc: boolean;
+}
+
+/** Libraries above this size switch from exhaustive pairing to bucketed candidates. */
+const AUTO_STACK_EXACT_LIMIT = 1500;
+const AUTO_STACK_MAX_CANDIDATE_PAIRS = 250_000;
+
+/**
+ * Rank visually/metadata-similar pairs of live assets for auto-stacking.
+ * Shared descriptors (CRC signatures, normalized pHash, palette colors, and
+ * name stems/bigrams) are precomputed once per asset. Libraries larger than
+ * `AUTO_STACK_EXACT_LIMIT` use banded pHash/name/folder buckets instead of
+ * comparing every pair, keeping the scan near-linear as the catalog grows.
+ */
 export function findAutoStackSuggestions(
   assets: Asset[],
   dismissedIds: string[] = [],
   visualThreshold = 88,
 ): AutoStackSuggestion[] {
   const live = assets.filter((a) => !a.trashed);
+  if (live.length === 0) return [];
   const dismissed = new Set(dismissedIds);
-  const suggestions: AutoStackSuggestion[] = [];
-
-  const sigFor = (a: Asset): string => {
-    const fileCrcs = a.contents
-      .filter((e) => !e.isDir && e.crc32)
-      .map((e) => `${e.crc32}:${e.size}`)
-      .sort()
-      .join("|");
-    return fileCrcs ? `${a.sourceSize}#${fileCrcs}` : "";
-  };
-
   const phashThreshold = Math.max(1, Math.min(100, visualThreshold)) / 100;
 
-  for (let i = 0; i < live.length; i++) {
-    for (let j = i + 1; j < live.length; j++) {
-      const a = live[i];
-      const b = live[j];
-      if (a.stackKey && b.stackKey && a.stackKey === b.stackKey) continue;
-      const pairKey = [a.id, b.id].sort().join("__");
-      if (dismissed.has(pairKey)) continue;
+  const prepared: PreparedStackAsset[] = live.map((asset) => {
+    const phash = asset.phash.trim();
+    return {
+      asset,
+      sig: crcSignatureFor(asset),
+      phash,
+      phashLower: phash.toLowerCase(),
+      hasPhash: phash.length >= 8,
+      hasPalette: asset.dominantColors.length > 0,
+      palette: normalizePaletteColors(asset.dominantColors),
+      folderLower: asset.folder.trim().toLowerCase(),
+      name: prepareName(asset.name),
+    };
+  });
 
-      const sigA = sigFor(a);
-      const sigB = sigFor(b);
-      const sameCrc = sigA.length > 0 && sigA === sigB;
+  const scorePair = (a: PreparedStackAsset, b: PreparedStackAsset): StackPairScore | null => {
+    const sameCrc = a.sig.length > 0 && a.sig === b.sig;
+    if (sameCrc) return { similarity: 1, sameCrc: true };
 
-      let similarity = 0;
-      if (sameCrc) {
-        similarity = 1;
-      } else {
-        const hashA = a.phash.trim();
-        const hashB = b.phash.trim();
-        const hasPhash = hashA.length >= 8 && hashB.length >= 8;
-        const hasPalette = a.dominantColors.length > 0 && b.dominantColors.length > 0;
-        const folderA = a.folder.trim().toLowerCase();
-        const sameFolder = folderA.length > 0 && folderA === b.folder.trim().toLowerCase();
-        const nameSim = nameSimilarity(a.name, b.name);
+    const sameFolder = a.folderLower.length > 0 && a.folderLower === b.folderLower;
+    const hasPalette = a.hasPalette && b.hasPalette;
+    let similarity = 0;
 
-        if (hasPhash) {
-          const bits = Math.min(hashA.length, hashB.length) * 4;
-          const phashSim = Math.max(0, 1 - hammingDistanceHex(hashA, hashB) / bits);
-          if (phashSim >= phashThreshold) {
-            // Very close visual fingerprints: palette/name only fine-tune the score.
-            similarity =
-              hasPalette
-                ? phashSim * 0.8 + paletteSimilarity(a.dominantColors, b.dominantColors) * 0.2
-                : phashSim;
-          } else if (
-            hasPalette &&
-            phashSim >= 0.72 &&
-            (nameSim >= 0.55 || sameFolder)
-          ) {
-            similarity =
-              phashSim * 0.55 +
-              paletteSimilarity(a.dominantColors, b.dominantColors) * 0.25 +
-              nameSim * 0.2;
-          } else if (sameFolder && nameSim >= 0.86) {
-            const palSim = hasPalette
-              ? paletteSimilarity(a.dominantColors, b.dominantColors)
-              : 0;
-            similarity = 0.45 * nameSim + 0.35 * phashSim + 0.2 * palSim;
-          }
-        } else {
-          // Assets still waiting for visual indexing: lean on name + palette.
-          const palSim = hasPalette ? paletteSimilarity(a.dominantColors, b.dominantColors) : 0;
-          if (hasPalette && nameSim >= 0.78 && palSim >= 0.62) {
-            similarity = nameSim * 0.55 + palSim * 0.45;
-          } else if (sameFolder && nameSim >= 0.87) {
-            similarity = nameSim * 0.8 + palSim * 0.2;
-          } else if (hasPalette && nameSim >= 0.45 && palSim >= 0.9) {
-            similarity = palSim * 0.75 + nameSim * 0.25;
-          }
+    if (a.hasPhash && b.hasPhash) {
+      const bits = Math.min(a.phash.length, b.phash.length) * 4;
+      const phashSim = Math.max(0, 1 - hammingDistanceHex(a.phash, b.phash) / bits);
+      if (phashSim >= phashThreshold) {
+        // Very close visual fingerprints: palette/name only fine-tune the score.
+        similarity = hasPalette
+          ? phashSim * 0.8 + paletteSimilarityPrepared(a.palette, b.palette) * 0.2
+          : phashSim;
+      } else if (hasPalette && phashSim >= 0.72) {
+        const nameSim = nameSimilarityPrepared(a.name, b.name);
+        if (nameSim >= 0.55 || sameFolder) {
+          similarity =
+            phashSim * 0.55 +
+            paletteSimilarityPrepared(a.palette, b.palette) * 0.25 +
+            nameSim * 0.2;
         }
-
-        if (sameFolder && similarity > 0) {
-          similarity = Math.min(1, similarity + 0.02);
+      } else if (sameFolder) {
+        const nameSim = nameSimilarityPrepared(a.name, b.name);
+        if (nameSim >= 0.86) {
+          const palSim = hasPalette ? paletteSimilarityPrepared(a.palette, b.palette) : 0;
+          similarity = 0.45 * nameSim + 0.35 * phashSim + 0.2 * palSim;
         }
-        if (similarity < 0.72) continue;
       }
+    } else if (sameFolder || hasPalette) {
+      // Assets still waiting for visual indexing: lean on name + palette.
+      const palSim = hasPalette ? paletteSimilarityPrepared(a.palette, b.palette) : 0;
+      if (sameFolder || palSim >= 0.62) {
+        const nameSim = a.name.stem && b.name.stem ? nameSimilarityPrepared(a.name, b.name) : 0;
+        if (hasPalette && nameSim >= 0.78 && palSim >= 0.62) {
+          similarity = nameSim * 0.55 + palSim * 0.45;
+        } else if (sameFolder && nameSim >= 0.87) {
+          similarity = nameSim * 0.8 + palSim * 0.2;
+        } else if (hasPalette && nameSim >= 0.45 && palSim >= 0.9) {
+          similarity = palSim * 0.75 + nameSim * 0.25;
+        }
+      }
+    }
 
-      const simPct = Math.round(similarity * 100);
-      // Prefer .7z or smaller file as target cover
-      const aWins =
-        (a.archiveFormat === "7z" && b.archiveFormat !== "7z") ||
-        (a.archiveFormat === b.archiveFormat && a.fileSize <= b.fileSize);
-      suggestions.push({
-        id: pairKey,
-        targetId: aWins ? a.id : b.id,
-        sourceId: aWins ? b.id : a.id,
-        reason: sameCrc ? "identical_crc" : "visual_match",
-        similarityPct: sameCrc ? 100 : simPct,
-      });
+    if (sameFolder && similarity > 0) {
+      similarity = Math.min(1, similarity + 0.02);
+    }
+    if (similarity < 0.72) return null;
+    return { similarity, sameCrc: false };
+  };
+
+  const suggestions: AutoStackSuggestion[] = [];
+  const seenPairs = new Set<string>();
+
+  const consider = (a: PreparedStackAsset, b: PreparedStackAsset, dedupe: boolean) => {
+    const assetA = a.asset;
+    const assetB = b.asset;
+    if (assetA.stackKey && assetB.stackKey && assetA.stackKey === assetB.stackKey) return;
+    let pairKey: string | null = null;
+    const getPairKey = () => {
+      if (pairKey === null) {
+        pairKey = assetA.id < assetB.id
+          ? `${assetA.id}__${assetB.id}`
+          : `${assetB.id}__${assetA.id}`;
+      }
+      return pairKey;
+    };
+    if (dedupe) {
+      const key = getPairKey();
+      if (seenPairs.has(key)) return;
+      seenPairs.add(key);
+    }
+    if (dismissed.size > 0 && dismissed.has(getPairKey())) return;
+    const scored = scorePair(a, b);
+    if (!scored) return;
+    // Prefer .7z or smaller file as target cover
+    const aWins =
+      (assetA.archiveFormat === "7z" && assetB.archiveFormat !== "7z") ||
+      (assetA.archiveFormat === assetB.archiveFormat && assetA.fileSize <= assetB.fileSize);
+    suggestions.push({
+      id: getPairKey(),
+      targetId: aWins ? assetA.id : assetB.id,
+      sourceId: aWins ? assetB.id : assetA.id,
+      reason: scored.sameCrc ? "identical_crc" : "visual_match",
+      similarityPct: scored.sameCrc ? 100 : Math.round(scored.similarity * 100),
+    });
+  };
+
+  if (prepared.length <= AUTO_STACK_EXACT_LIMIT) {
+    for (let i = 0; i < prepared.length; i++) {
+      for (let j = i + 1; j < prepared.length; j++) {
+        consider(prepared[i], prepared[j], false);
+      }
+    }
+  } else {
+    const sigBuckets = new Map<string, number[]>();
+    const versionBuckets = new Map<string, number[]>();
+    const phashBuckets = new Map<string, number[]>();
+    const stemBuckets = new Map<string, number[]>();
+    const folderBuckets = new Map<string, number[]>();
+    const prefixBuckets = new Map<string, number[]>();
+    const tokenBuckets = new Map<string, number[]>();
+    const addToBucket = (map: Map<string, number[]>, key: string, index: number) => {
+      const list = map.get(key);
+      if (list) list.push(index);
+      else map.set(key, [index]);
+    };
+    prepared.forEach((entry, index) => {
+      if (entry.sig) addToBucket(sigBuckets, entry.sig, index);
+      if (entry.name.versionKey) addToBucket(versionBuckets, entry.name.versionKey, index);
+      if (entry.hasPhash) {
+        // Eight non-overlapping byte bands: two 64-bit hashes within the default
+        // 88% similarity threshold (<= 7 differing bits) must share one band.
+        for (let offset = 0; offset + 2 <= entry.phashLower.length; offset += 2) {
+          addToBucket(
+            phashBuckets,
+            `${offset}:${entry.phashLower.slice(offset, offset + 2)}`,
+            index,
+          );
+        }
+      }
+      if (entry.name.stem) {
+        addToBucket(stemBuckets, entry.name.stem, index);
+        const prefix = entry.name.stem.slice(0, 3);
+        if (prefix) addToBucket(prefixBuckets, prefix, index);
+        const firstToken = entry.name.tokens.values().next().value as string | undefined;
+        if (firstToken) addToBucket(tokenBuckets, firstToken, index);
+      }
+      if (entry.folderLower) addToBucket(folderBuckets, entry.folderLower, index);
+    });
+
+    // Exact CRC, version, and perceptual-hash buckets carry the strongest signal,
+    // so evaluate them before broad folder/name buckets can consume the pair budget.
+    const orderedBuckets = [
+      sigBuckets,
+      versionBuckets,
+      phashBuckets,
+      stemBuckets,
+      folderBuckets,
+      prefixBuckets,
+      tokenBuckets,
+    ];
+    let evaluated = 0;
+    outer: for (const buckets of orderedBuckets) {
+      for (const indices of buckets.values()) {
+        if (indices.length < 2) continue;
+        // Pathologically large buckets (e.g. every mockup in one folder) are capped
+        // so a single bucket cannot reintroduce quadratic work.
+        const members = indices.length > 400 ? indices.slice(0, 400) : indices;
+        for (let i = 0; i < members.length; i++) {
+          for (let j = i + 1; j < members.length; j++) {
+            if (evaluated >= AUTO_STACK_MAX_CANDIDATE_PAIRS) break outer;
+            evaluated++;
+            consider(prepared[members[i]], prepared[members[j]], true);
+          }
+        }
+      }
     }
   }
 
@@ -919,4 +1048,13 @@ export function findAutoStackSuggestions(
     if (x.reason !== y.reason) return x.reason === "identical_crc" ? -1 : 1;
     return y.similarityPct - x.similarityPct;
   });
+}
+
+/**
+ * Desktop hydration loads a small first page for fast paint, then pages with a
+ * larger size. Page 1 at the larger size overlaps the rows already shown, so
+ * skip that prefix instead of advancing to page 2 (which would leave a gap).
+ */
+export function sliceHydratedPage<T>(items: T[], page: number, alreadyLoaded: number): T[] {
+  return page === 1 && alreadyLoaded > 0 ? items.slice(alreadyLoaded) : items;
 }

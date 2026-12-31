@@ -5,6 +5,26 @@ use commands::startup::{setup_startup, StartupSettingsState};
 use state::AppState;
 use tauri::{Emitter, Manager, WindowEvent};
 
+/// Preview files referenced by an interactive naming event need explicit
+/// asset-protocol access because Kaelovun stages them in its temp workspace,
+/// outside the registered library roots.
+fn naming_preview_paths(evt: &atlas_events::AtlasEvent) -> Vec<String> {
+    let mut paths = Vec::new();
+    if let atlas_events::AtlasEvent::PluginStream { payload, .. } = evt {
+        if payload.get("event").and_then(|value| value.as_str()) == Some("awaiting_name") {
+            for key in ["previewUrl", "previewThumbUrl"] {
+                if let Some(path) = payload.get(key).and_then(|value| value.as_str()) {
+                    let trimmed = path.trim();
+                    if !trimmed.is_empty() {
+                        paths.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    paths
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt::init();
@@ -45,6 +65,16 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 while let Ok(evt) = rx.recv().await {
+                    for path in naming_preview_paths(&evt) {
+                        // The asset protocol checks the canonical request path, so
+                        // allow the canonical form when the staged file exists.
+                        let allowed_path = std::fs::canonicalize(&path)
+                            .unwrap_or_else(|_| std::path::PathBuf::from(&path));
+                        if let Err(err) = handle.asset_protocol_scope().allow_file(&allowed_path)
+                        {
+                            eprintln!("could not allow naming preview {path}: {err}");
+                        }
+                    }
                     let _ = handle.emit("evoury-event", evt);
                 }
             });
@@ -94,6 +124,15 @@ pub fn run() {
             commands::plugins::set_plugin_executable,
             commands::plugins::plugin_health,
             commands::plugins::run_plugin_job,
+            commands::plugins::start_kaelovun_session,
+            commands::plugins::run_kaelovun_session_job,
+            commands::plugins::close_kaelovun_session,
+            commands::plugins::pause_kaelovun_session,
+            commands::plugins::resume_kaelovun_session,
+            commands::plugins::kaelovun_get_settings,
+            commands::plugins::kaelovun_apply_settings,
+            commands::plugins::kaelovun_get_name_history,
+            commands::plugins::kaelovun_add_name_history,
             commands::plugins::send_plugin_naming_reply,
             commands::plugins::cancel_plugin_job,
             commands::plugins::launch_kaelovun_gui,
@@ -101,6 +140,13 @@ pub fn run() {
             commands::plugins::rightsguard_export_manifest,
             commands::plugins::shippack_export_zip,
             commands::plugins::mindindex_search,
+            // Kaelovun native file/folder picker and dropped-path resolution
+            commands::file_picker::pick_plugin_files,
+            commands::file_picker::pick_plugin_folder,
+            commands::file_picker::describe_dropped_paths,
+            // Archive opening in the user's default desktop app
+            commands::archive_open::open_archive_in_default_app,
+            commands::archive_open::reveal_path_in_file_manager,
             // Inbox watcher & safe single-file drag-out extraction
             commands::inbox_watcher::extract_single_entry_to_temp,
             commands::inbox_watcher::start_inbox_watcher,
@@ -124,4 +170,52 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Evoury v2.0.0 desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn awaiting_name_exposes_preview_paths_for_asset_scope() {
+        let evt = atlas_events::AtlasEvent::PluginStream {
+            plugin_id: "kaelovun".into(),
+            job_id: "job-1".into(),
+            payload: serde_json::json!({
+                "event": "awaiting_name",
+                "previewUrl": r"C:\Temp\kaelovun_workspace\job_1\Poster.avif",
+                "previewThumbUrl": r"C:\Temp\kaelovun_workspace\job_1\Poster.thumb.avif"
+            }),
+        };
+        assert_eq!(
+            naming_preview_paths(&evt),
+            vec![
+                r"C:\Temp\kaelovun_workspace\job_1\Poster.avif".to_string(),
+                r"C:\Temp\kaelovun_workspace\job_1\Poster.thumb.avif".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_plugin_events_do_not_grant_preview_scope() {
+        let evt = atlas_events::AtlasEvent::PluginStream {
+            plugin_id: "kaelovun".into(),
+            job_id: "job-1".into(),
+            payload: serde_json::json!({
+                "event": "stage",
+                "previewUrl": r"C:\Temp\Poster.avif"
+            }),
+        };
+        assert!(naming_preview_paths(&evt).is_empty());
+
+        let evt = atlas_events::AtlasEvent::PluginStream {
+            plugin_id: "kaelovun".into(),
+            job_id: "job-1".into(),
+            payload: serde_json::json!({
+                "event": "awaiting_name",
+                "previewUrl": "   "
+            }),
+        };
+        assert!(naming_preview_paths(&evt).is_empty());
+    }
 }

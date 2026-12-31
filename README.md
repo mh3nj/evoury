@@ -1,3 +1,5 @@
+![Evoury v2.0.0 banner](docs/banner.webp)
+
 # Evoury v2.0.0
 
 [![Version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/mh3nj/evoury/releases)
@@ -6,9 +8,9 @@
 [![Rust](https://img.shields.io/badge/Rust-workspace-000000)](Cargo.toml)
 [![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933)](package.json)
 
-Evoury v2.0.0 is an offline-first desktop creative asset manager for design archives. It catalogs archive files, images, fonts, 3D models, code, and documents from folders you register, reads `.kaelovun.json` manifests, and keeps tags, notes, collections, version stacks, and license data in a local SQLite database. Kaelovun v2.0.0 runs beside it as the archive processing sidecar, and six peer engines cover color, typography, 3D inspection, rights, delivery, and local semantic lookup.
+Evoury is an offline-first desktop creative asset manager for design archives. It catalogs archive files, images, fonts, 3D models, code, and documents from folders you register, reads `.kaelovun.json` manifests, and stores tags, notes, collections, version stacks, and license data in a local SQLite database.
 
-Developed by Mohsen Jafari ([mh3n.com](https://mh3n.com)) from Dahgan ([dahgan.com](https://dahgan.com)), with brand identity design by Parsegan ([parsegan.com](https://parsegan.com)).
+Kaelovun v2.0.0 runs beside Evoury as the archive processing sidecar. Six peer engines cover color grading, typography, 3D inspection, rights clearance, delivery packaging, and local semantic lookup.
 
 ![Evoury v2.0.0 library workspace](docs/screenshots/library.webp)
 
@@ -16,26 +18,28 @@ Developed by Mohsen Jafari ([mh3n.com](https://mh3n.com)) from Dahgan ([dahgan.c
 
 | Color search | Version linking |
 | --- | --- |
-| ![Color search popover with swatches and tolerance](docs/screenshots/color-search.webp) | ![Inspector version linking combobox](docs/screenshots/version-linking.webp) |
+| ![Color search popover with palette swatches and tolerance controls](docs/screenshots/color-search.webp) | ![Inspector version linking combobox with version stack](docs/screenshots/version-linking.webp) |
 | LookForge | OrbitRender |
-| ![LookForge engine workspace](docs/screenshots/engines-lookforge.webp) | ![OrbitRender engine workspace](docs/screenshots/engines-orbitrender.webp) |
+| ![LookForge LUT grading and CMYK gamut workspace](docs/screenshots/engines-lookforge.webp) | ![OrbitRender 3D model inspection workspace](docs/screenshots/engines-orbitrender.webp) |
 | Kaelovun | Assistant |
-| ![Kaelovun processing workspace](docs/screenshots/kaelovun.webp) | ![AI Assistant workspace](docs/screenshots/assistant.webp) |
+| ![Kaelovun inbox queue and archive profile](docs/screenshots/kaelovun.webp) | ![Assistant chat with tool call output and model settings](docs/screenshots/assistant.webp) |
+
+Screenshots use a sample catalog for illustration. Fresh installs start with an empty library.
 
 Palette extraction is configured in Settings:
 
-![Palette extraction settings](docs/screenshots/palette-indexing.webp)
+![Color palettes and visual indexing settings](docs/screenshots/palette-indexing.webp)
 
 ## Features
 
-- **Library indexing.** Register folders in Settings, then scan one library or all libraries. The scanner catalogs archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tgz`), images, fonts, 3D files, code, and documents, pairs Kaelovun previews and thumbnails, reads embedded manifests, and skips `_Inbox`, hidden files, and partial outputs. Desktop mode uses SQLite with FTS5 search.
-- **Version stacks and linking.** Auto-stack and similar-version suggestions combine CRC signatures, 64-bit difference hashes, CIE76 Lab palette distance, and version-aware name matching. Link versions through the searchable Inspector combobox or by dragging one card onto another. Compare stacked versions with split, side-by-side, and difference overlay modes.
-- **Palette extraction and color search.** Thumbnail analysis extracts dominant colors and a 64-bit difference hash in the background. Search by preset, custom, or library colors with a CIE76 Delta-E tolerance, or use the search operator directly, for example `color:#A66544~30`.
-- **Kaelovun v2.0.0 processing.** The bundled Python sidecar inspects, previews, packages, converts, and verifies creative assets. It emits NDJSON progress events, pauses for interactive naming over stdin, and writes hybrid `.kaelovun.json` sidecars by default. The standalone `Kaelovun.exe` GUI remains available from the Kaelovun workspace.
-- **Six peer engines.** LookForge handles `.cube` LUTs and CMYK gamut checks, TypeVault parses SFNT fonts and license conflicts, OrbitRender inspects `.obj`, `.gltf`, and `.glb` models, RightsGuard builds license clearance matrices, ShipPack prepares delivery bundles, and MindIndex searches colors and asset metadata by concept.
+- **Library indexing.** Register folders in Settings and scan one library or all libraries. Evoury catalogs archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tgz`), images, fonts, 3D files, code, and documents. It pairs Kaelovun previews and thumbnails, reads embedded manifests, and skips `_Inbox`, hidden files, and partial outputs. Desktop mode stores the catalog in SQLite with FTS5 search.
+- **Version stacks and linking.** Auto-stack and similar-version suggestions combine CRC signatures, 64-bit difference hashes, CIE76 Lab palette distance, and version-aware name matching. Link versions from the searchable Inspector combobox or by dragging one card onto another. Compare stacked versions with split, side-by-side, and difference overlay modes.
+- **Palette extraction and color search.** Background thumbnail analysis extracts dominant colors and a 64-bit difference hash. Search by preset, custom, or library colors with a CIE76 Delta-E tolerance, or use the search operator directly, for example `color:#A66544~30`.
+- **Kaelovun v2.0.0 processing.** The bundled Python sidecar inspects, previews, packages, converts, and verifies creative assets. It emits NDJSON progress events, pauses for interactive naming over stdin, and writes hybrid `.kaelovun.json` sidecars by default. The standalone `Kaelovun.exe` GUI is available from the Kaelovun workspace.
+- **Six peer engines.** LookForge handles `.cube` LUTs and CMYK gamut checks. TypeVault parses SFNT fonts and reports license conflicts. OrbitRender inspects `.obj`, `.gltf`, and `.glb` models. RightsGuard builds license clearance matrices. ShipPack prepares delivery bundles. MindIndex searches colors and asset metadata by concept.
 - **Assistant, CLI, and MCP.** The AI Assistant connects to local providers on loopback or cloud providers through an allowlisted proxy. The same 18 tools are available to the Node.js CLI (`cli/evoury-cli.mjs`), the stdio MCP server (`mcp/evoury-mcp.mjs`), and the native Rust binaries in `crates/atlas-cli` and `crates/atlas-mcp`.
-- **Three languages.** English, Farsi with right-to-left layout, and German are covered across the interface, including validation messages and pagination.
-- **Desktop behavior.** Startup, tray launch, close-to-tray, undo and redo, customizable shortcuts, and a theme-aware tray icon are handled in the Tauri host. API keys stay in memory unless you enable local storage for them. Fresh installs start with an empty library and no demo assets.
+- **Three languages.** English, Farsi with right-to-left layout, and German cover the interface, including validation messages and pagination.
+- **Desktop behavior.** Startup, tray launch, close-to-tray, undo and redo, customizable shortcuts, and a theme-aware tray icon are handled in the Tauri host. API keys stay in memory unless you enable local storage for them.
 
 ## Repository Layout
 
@@ -50,7 +54,7 @@ Palette extraction is configured in Settings:
 │   ├── atlas-plugins/         # Plugin trait, Kaelovun adapter, six engine plugins
 │   ├── atlas-cli/             # Native evoury-cli binary
 │   └── atlas-mcp/             # Native evoury-mcp stdio server (18 tools)
-├── src-tauri/                 # Tauri v2 host, 51 IPC commands, tray, autostart, AI proxy
+├── src-tauri/                 # Tauri v2 host, 54 IPC commands, tray, autostart, AI proxy
 ├── plugins/
 │   ├── kaelovun/              # Kaelovun v2.0.0 Python sidecar and desktop GUI
 │   └── manifests/             # Manifests for Kaelovun and the six peer engines
@@ -113,7 +117,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The browser preview keeps catalog data in `localStorage` and uses deterministic in-browser simulations for desktop-only actions. Local models (Ollama, LM Studio, vLLM, Atomic Chat) are called directly on loopback. Cloud providers route through `/api/ai/chat` in `server.ts` or through Rust's `ai_chat_proxy` command in the desktop app, with an HTTPS host allowlist and checks against private network addresses.
+Open `http://localhost:3000`. To use another port, set `PORT` before starting the server, for example `$env:PORT=3010; npm run dev` in PowerShell or `PORT=3010 npm run dev` on macOS and Linux, then open `http://localhost:3010`.
+
+The browser preview keeps catalog data in `localStorage` and uses deterministic in-browser simulations for desktop-only actions. Local models (Ollama, LM Studio, vLLM, Atomic Chat) are called directly on loopback. Cloud providers route through `/api/ai/chat` in `server.ts` or through the Rust `ai_chat_proxy` command in the desktop app, with an HTTPS host allowlist and checks against private network addresses.
 
 ### CLI and MCP
 

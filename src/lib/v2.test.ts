@@ -8,7 +8,7 @@ import {
   isLoopbackUrl,
   safeParseJsonArgs,
 } from "./ai-providers";
-import { TRANSLATIONS, isRtlLanguage } from "./i18n";
+import { TRANSLATIONS, getShortcutActionLabel, isRtlLanguage } from "./i18n";
 import { EVOURY_MCP_TOOLS, executeEvouryTool, toAnthropicTools, toOpenAITools } from "./mcp-tools";
 import { clampPage, paginate } from "./pagination";
 import {
@@ -51,6 +51,23 @@ describe("i18n completeness and quality", () => {
     assert.equal(isRtlLanguage("fa"), true);
     assert.equal(isRtlLanguage("en"), false);
     assert.equal(isRtlLanguage("de"), false);
+  });
+
+  it("displays PolyForm Non-Commercial v1.0.0 in Info across languages", () => {
+    assert.equal(TRANSLATIONS.en.aboutLicenseName, "PolyForm Non-Commercial v1.0.0");
+    assert.ok(TRANSLATIONS.fa.aboutLicenseName.includes("PolyForm Non-Commercial v1.0.0"));
+    assert.ok(TRANSLATIONS.de.aboutLicenseName.includes("PolyForm Non-Commercial v1.0.0"));
+  });
+
+  it("labels the open-archive shortcut actions", () => {
+    assert.equal(
+      getShortcutActionLabel("open_archive", "fallback", TRANSLATIONS.en),
+      TRANSLATIONS.en.sc_open_archive,
+    );
+    assert.equal(
+      getShortcutActionLabel("open_stack_archives", "fallback", TRANSLATIONS.en),
+      TRANSLATIONS.en.sc_open_stack_archives,
+    );
   });
 });
 
@@ -106,6 +123,29 @@ describe("shortcuts helpers", () => {
     const conflict = findShortcutConflict(DEFAULT_SHORTCUTS, "open_notes", "cmd+k");
     assert.equal(conflict?.id, "cmd_palette");
     assert.equal(findShortcutConflict(DEFAULT_SHORTCUTS, "cmd_palette", "Ctrl+K"), null);
+  });
+
+  it("includes default open archive and open all stack archives shortcuts", () => {
+    const openArchive = DEFAULT_SHORTCUTS.find((s) => s.id === "open_archive");
+    const openStack = DEFAULT_SHORTCUTS.find((s) => s.id === "open_stack_archives");
+    assert.equal(openArchive?.keys, "Ctrl+O");
+    assert.equal(openStack?.keys, "Ctrl+Shift+O");
+    assert.equal(findShortcutConflict(DEFAULT_SHORTCUTS, "open_archive", "Ctrl+O"), null);
+    assert.equal(findShortcutConflict(DEFAULT_SHORTCUTS, "open_stack_archives", "Ctrl+Shift+O"), null);
+    assert.equal(
+      matchesShortcut(
+        { key: "o", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+        "Ctrl+O",
+      ),
+      true,
+    );
+    assert.equal(
+      matchesShortcut(
+        { key: "O", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
+        "Ctrl+Shift+O",
+      ),
+      true,
+    );
   });
 });
 

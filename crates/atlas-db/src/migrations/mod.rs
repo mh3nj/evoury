@@ -3,6 +3,7 @@ pub mod v002_workspace;
 pub mod v003_fts_and_integrity;
 pub mod v004_library_scan_state;
 pub mod v005_asset_preview_thumb;
+pub mod v006_search_indexes;
 
 use rusqlite::{params, Connection, Result};
 
@@ -37,6 +38,11 @@ pub const ALL: &[Migration] = &[
         version: 5,
         name: "v005_asset_preview_thumb",
         sql: v005_asset_preview_thumb::SQL,
+    },
+    Migration {
+        version: 6,
+        name: "v006_search_indexes",
+        sql: v006_search_indexes::SQL,
     },
 ];
 

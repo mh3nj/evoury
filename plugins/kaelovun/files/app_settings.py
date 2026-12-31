@@ -22,10 +22,13 @@ class AppSettings:
         "PHOTOSHOP_PATH",
         "ILLUSTRATOR_PATH",
         "WINRAR_PATH",
+        "WINRAR_GUI_PATH",
         "AFFINITY_PATH",
         "AFFINITY_MCP_PORT",
         "AFFINITY_STARTUP_WAIT",
         "AFFINITY_RECOVERY_WAIT",
+        "AFFINITY_RESTART_EVERY",
+        "MAX_ARCHIVE_DEPTH",
         "SUPPORTED_SOURCE_EXTENSIONS",
         "PREVIEW_WIDTH",
         "PREVIEW_HEIGHT",
@@ -72,6 +75,17 @@ class AppSettings:
         )
         return clean
 
+    # Path overrides where a blank value means "auto-detect".
+    PATH_KEYS = (
+        "PHOTOSHOP_PATH",
+        "ILLUSTRATOR_PATH",
+        "AFFINITY_PATH",
+        "WINRAR_PATH",
+        "WINRAR_GUI_PATH",
+        "SEVENZIP_PATH",
+        "WORKSPACE_DIR",
+    )
+
     def get(self, key, default=None):
         return self.load().get(key, default)
 
@@ -81,3 +95,27 @@ class AppSettings:
         current = self.load()
         current[key] = value
         self.save(current)
+
+    def apply_settings(self, values, reset=False) -> dict:
+        """Merge a settings patch like the original Settings dialog.
+
+        Unknown keys are ignored, blank path fields clear any stored override,
+        and ``reset=True`` writes an empty file so Config defaults win again.
+        """
+        if reset:
+            merged = {}
+        else:
+            merged = self.load()
+            for key, value in (values or {}).items():
+                if key not in self.KNOWN_KEYS:
+                    continue
+                if key in self.PATH_KEYS:
+                    # A present-but-blank path field clears the override; paths
+                    # the caller did not mention keep their stored value.
+                    if not isinstance(value, str) or not value.strip():
+                        merged.pop(key, None)
+                    else:
+                        merged[key] = value.strip()
+                else:
+                    merged[key] = value
+        return self.save(merged)

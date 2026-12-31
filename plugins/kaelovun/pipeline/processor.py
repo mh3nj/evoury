@@ -38,6 +38,27 @@ from files.archive_backends import human_size
 from adobe.recovery import AdobeRecovery
 
 
+class AssetSkipped(Exception):
+    """Raised when the user chooses to skip the current asset for later."""
+
+
+def _remove_partial_artifacts(folder, stem: str) -> None:
+    """Delete any ``<stem>.kaelovun-part*`` files left in ``folder``."""
+    prefix = f"{stem}.kaelovun-part"
+    try:
+        entries = list(Path(folder).iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not entry.name.startswith(prefix):
+            continue
+        try:
+            if entry.is_file() or entry.is_symlink():
+                entry.unlink()
+        except OSError:
+            pass
+
+
 class AssetProcessor:
 
     def __init__(self, config, logger, preview, archive, photoshop, illustrator, storage, session=None, indesign=None, affinity=None):
@@ -69,6 +90,7 @@ class AssetProcessor:
         self._total_packages = 0
         self._processed = 0
         self._failed = 0
+        self._skipped = 0
         self._workspace_root = None
         self._prefs = None
         self._kept_open = None      # (controller, asset) whose document stays open while naming
@@ -87,6 +109,17 @@ class AssetProcessor:
         while True:
             try:
                 self._process_once(job)
+                return
+            except AssetSkipped:
+                job.set_status(JobStatus.SKIPPED)
+                self._skipped += 1
+                self.logger.info(f"Skipped for later: {job.source_file.name}")
+                self._emit(
+                    "progress",
+                    current=job.source_file.name,
+                    message=f"Skipped {job.source_file.name}",
+                    skipped=True,
+                )
                 return
             except Exception as error:
                 if self.handle_error(job, error):
@@ -120,12 +153,14 @@ class AssetProcessor:
             self._check_workspace_space(prefs, job, source_bytes)
             self._emit("stage", stage=f"Preparing {job.source_file.name}", pct=10)
 
-            # Track folder-level state for directories and archives
+            # Track folder-level state for directories, folder scans and archives
             source_folder = None
             if job.is_archive:
                 source_folder = job.source_file.parent
             elif job.source_file.is_dir():
                 source_folder = job.source_file
+            elif getattr(job, "tracking_folder", None):
+                source_folder = job.tracking_folder
 
             if source_folder:
                 folder_to_track = source_folder
@@ -151,6 +186,7 @@ class AssetProcessor:
             self._processed += 1
             job.report = self._build_report(job, package, source_bytes, time.monotonic() - started)
             self.reports.append(job.report)
+            self._emit("report", **self._report_payload(job.report, ok=True))
             self._write_sidecar_if_enabled(job, package, prefs)
 
             if folder_to_track:
@@ -160,15 +196,19 @@ class AssetProcessor:
                 if job.source_file.suffix.lower() in ('.psd', '.ai', '.eps', '.indd', '.indt'):
                     preview_name = job.source_file.stem + ".avif"
                     thumb_name = job.source_file.stem + ".thumb.avif"
+                try:
+                    tracked_name = job.source_file.relative_to(folder_to_track).as_posix()
+                except ValueError:
+                    tracked_name = job.source_file.name
                 self.state_manager.mark_file_completed(
-                    folder_to_track, job.source_file.name,
+                    folder_to_track, tracked_name,
                     archive_name=archive_name,
                     preview_name=preview_name,
                     thumb_name=thumb_name
                 )
-        except BaseException:
+        except BaseException as error:
             self._discard_partial(job)
-            if folder_to_track:
+            if folder_to_track and not isinstance(error, AssetSkipped):
                 self.state_manager.mark_interrupted(folder_to_track)
             raise
         finally:
@@ -444,6 +484,12 @@ class AssetProcessor:
                 break
         if preview_path is None and job.preview_file and Path(job.preview_file).exists():
             preview_path = Path(job.preview_file)
+        thumb_path = None
+        if preview_path is not None:
+            candidate = preview_path.with_name(
+                f"{preview_path.stem}.thumb{preview_path.suffix}")
+            if candidate.exists():
+                thumb_path = candidate
 
         detected_files = []
         for a in package.get_all_files():
@@ -464,6 +510,7 @@ class AssetProcessor:
             sourceFile=job.source_file.name,
             defaultName=default_name,
             previewUrl=str(preview_path) if preview_path else None,
+            previewThumbUrl=str(thumb_path) if thumb_path else None,
             detectedFiles=detected_files,
             message="Waiting for interactive package name via stdin JSON.",
         )
@@ -472,7 +519,7 @@ class AssetProcessor:
         if action == "name":
             return reply.get("value") or default_name
         if action == "skip":
-            return default_name
+            raise AssetSkipped(f"Skipped for later: {job.source_file.name}")
         return None
 
     def _ask_gui_name(self, job, transformable, default_name) -> Optional[str]:
@@ -671,6 +718,11 @@ class AssetProcessor:
 
         archive_dir = self._archive_dir(package, job)
         stem = self._archive_stem(package, job)
+        job.archive_dir = archive_dir
+        job.archive_stem = stem
+        # Clear any half-written leftovers from an earlier crash or killed job
+        # before starting a new build under the same name.
+        _remove_partial_artifacts(archive_dir, stem)
         partial_base = archive_dir / f"{stem}.kaelovun-part"
 
         # Collect all files to archive (preserving structure). A file that is both an
@@ -822,6 +874,10 @@ class AssetProcessor:
             except OSError:
                 pass
             job.archive_file = None
+        archive_dir = getattr(job, "archive_dir", None)
+        archive_stem = getattr(job, "archive_stem", None)
+        if archive_dir and archive_stem:
+            _remove_partial_artifacts(archive_dir, archive_stem)
 
     def _write_sidecar_if_enabled(self, job, package: AssetPackage, prefs):
         """
@@ -884,6 +940,37 @@ class AssetProcessor:
             self._emit("warning", message=f"Could not write sidecar: {e}")
             return None
 
+    @staticmethod
+    def _report_payload(report: dict, ok: bool = True, **extra) -> dict:
+        """Normalize a processor report into the camelCase NDJSON event shape."""
+        name = report.get("name") or Path(str(report.get("archive") or "archive")).stem
+        archive = report.get("archive")
+        fmt = report.get("format") or (Path(str(archive)).suffix.lstrip(".") if archive else "")
+        source_bytes = int(report.get("source_bytes", 0) or 0)
+        archive_bytes = int(report.get("archive_bytes", 0) or 0)
+        warnings = list(report.get("warnings") or [])
+        payload = {
+            "name": name,
+            "assetName": name,
+            "source": report.get("source"),
+            "archive": archive,
+            "format": fmt,
+            "sourceBytes": source_bytes,
+            "archiveBytes": archive_bytes,
+            "transformed": int(report.get("transformed", 0) or 0),
+            "files": int(report.get("files", 0) or 0),
+            "seconds": float(report.get("seconds", 0.0) or 0.0),
+            "retries": int(report.get("retries", 0) or 0),
+            "warnings": warnings,
+            "ok": bool(ok),
+            "message": (
+                f"{name}.{fmt}: {source_bytes} -> {archive_bytes} bytes"
+                if archive else str(report.get("message") or "")
+            ),
+        }
+        payload.update(extra)
+        return payload
+
     def _build_report(self, job, package: AssetPackage, source_bytes: int, seconds: float) -> dict:
         files = package.get_all_files()
         problems = [f"{a.relative_path.as_posix()}: {a.error}" for a in files
@@ -925,6 +1012,7 @@ class AssetProcessor:
         self._total_packages = size
         self._processed = 0
         self._failed = 0
+        self._skipped = 0
         self.reports = []
 
     def get_summary(self) -> str:
@@ -934,6 +1022,8 @@ class AssetProcessor:
             f"Success: {self._processed}, "
             f"Failed: {self._failed}"
         )
+        if self._skipped:
+            text += f", Skipped: {self._skipped}"
         if self.reports:
             src = sum(r["source_bytes"] for r in self.reports)
             out = sum(r["archive_bytes"] for r in self.reports)

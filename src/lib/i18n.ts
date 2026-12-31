@@ -152,6 +152,10 @@ export interface TranslationStrings {
   moreInfo: string;
   convertSmallest: string;
   compareWith: string;
+  openArchive: string;
+  openAllArchives: string;
+  openAllStackArchives: string;
+  altsWord: string;
   versionStack: string;
   versionStackHint: string;
   customStackTitlePlaceholder: string;
@@ -358,11 +362,17 @@ export interface TranslationStrings {
   kaelovunStandalone: string;
   kaelovunPipeline: string;
   kaelovunCancel: string;
+  kaelovunProcessed: string;
+  kaelovunFailed: string;
+  kaelovunSkipped: string;
+  kaelovunWarnings: string;
   kaelovunInboxTitle: string;
   kaelovunAutoWatch: string;
   kaelovunDropTitle: string;
   kaelovunBrowse: string;
+  kaelovunBrowseFolder: string;
   kaelovunProcessNext: string;
+  kaelovunProcessAll: string;
   kaelovunColFile: string;
   kaelovunColType: string;
   kaelovunColSize: string;
@@ -382,6 +392,80 @@ export interface TranslationStrings {
   kaelovunStandby: string;
   kaelovunEventLog: string;
   kaelovunNoEvents: string;
+  kaelovunPause: string;
+  kaelovunResume: string;
+  kaelovunQueuePaused: string;
+  kaelovunResumeFailed: string;
+  kaelovunConvertArchives: string;
+  kaelovunSettingsReset: string;
+  kaelovunSettingsBasic: string;
+  kaelovunSettingsAdvanced: string;
+  kaelovunSolid: string;
+  kaelovunSolidSolid: string;
+  kaelovunSolidType: string;
+  kaelovunSolidOff: string;
+  kaelovunDictMb: string;
+  kaelovunRecoveryPct: string;
+  kaelovunThreads: string;
+  kaelovunStorePrecompressed: string;
+  kaelovunTestArchive: string;
+  kaelovunExportPreviews: string;
+  kaelovunMaxExtractGb: string;
+  kaelovunMaxRatio: string;
+  kaelovunRatioFloorMb: string;
+  kaelovunMaxFiles: string;
+  kaelovunSevenzipPath: string;
+  kaelovunSevenzipPlaceholder: string;
+  kaelovunWorkspacePath: string;
+  kaelovunWorkspacePlaceholder: string;
+  kaelovunAfterConvert: string;
+  kaelovunAfterKeep: string;
+  kaelovunAfterRecycle: string;
+  kaelovunNamingMode: string;
+  kaelovunNamingManual: string;
+  kaelovunNamingAutomation: string;
+  kaelovunKeepOriginal: string;
+  kaelovunNoCleanup: string;
+  kaelovunNoCleanupHint: string;
+  kaelovunRevealNone: string;
+  kaelovunResumeNone: string;
+  kaelovunReportsTitle: string;
+  kaelovunNoReports: string;
+  kaelovunReportCopy: string;
+  kaelovunReportCopyLatest: string;
+  kaelovunRevealArchive: string;
+  kaelovunClearReports: string;
+  kaelovunCopyFailed: string;
+
+  // Convert Archives dialog
+  convertTitle: string;
+  convertSubtitle: string;
+  convertInputsLabel: string;
+  convertAddFiles: string;
+  convertAddFolder: string;
+  convertClear: string;
+  convertRemove: string;
+  convertEmpty: string;
+  convertTarget: string;
+  convertLevel: string;
+  convertOriginal: string;
+  convertOutputDir: string;
+  convertOutputDirPlaceholder: string;
+  convertPassword: string;
+  convertOnlyIfSmaller: string;
+  convertRecursive: string;
+  convertParanoid: string;
+  convertPreview: string;
+  convertRun: string;
+  convertStop: string;
+  convertClose: string;
+  convertRecycleWarning: string;
+  convertRecycleConfirm: string;
+  convertRecycleCancel: string;
+  convertNoInputs: string;
+  convertResults: string;
+  convertNoResults: string;
+  convertScanSettingsHint: string;
 
   // Duplicates
   dupsSubtitle: string;
@@ -481,7 +565,9 @@ export interface TranslationStrings {
   namingEntries: string;
   namingCancel: string;
   namingSkip: string;
+  namingUseDefaultsRest: string;
   namingConfirm: string;
+  namingHistoryHint: string;
 
   // Asset Viewers & Compare
   viewerPreview: string;
@@ -684,6 +770,8 @@ export interface TranslationStrings {
   sc_page_prev: string;
   sc_quick_look: string;
   sc_compare_versions: string;
+  sc_open_archive: string;
+  sc_open_stack_archives: string;
   sc_slide_prev: string;
   sc_slide_next: string;
   sc_toggle_favorite: string;
@@ -792,8 +880,13 @@ export interface TranslationStrings {
   toastInboxPathMissing: string;
   toastIngested: string;
   toastCancellingJob: string;
+  toastSettingsReset: string;
+  toastConvertPreviewDone: string;
+  toastResumeDone: string;
   toastWorkspaceReset: string;
   toastShortcutUpdated: string;
+  toastOpenArchiveDesktopOnly: string;
+  toastOpenArchiveFailed: string;
 
   // Version linking combobox
   linkVersionSearchPlaceholder: string;
@@ -953,6 +1046,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     moreInfo: "More Info...",
     convertSmallest: "Convert smallest",
     compareWith: "Compare with",
+    openArchive: "Open Archive",
+    openAllArchives: "Open All",
+    openAllStackArchives: "Open All Stack Archives",
+    altsWord: "alts",
     versionStack: "Version Stack",
     versionStackHint: "Drag another card onto this one or link one below.",
     customStackTitlePlaceholder: "Custom stack title...",
@@ -1153,11 +1250,17 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandalone: "Standalone",
     kaelovunPipeline: "Pipeline",
     kaelovunCancel: "Cancel",
+    kaelovunProcessed: "Processed",
+    kaelovunFailed: "Failed",
+    kaelovunSkipped: "Skipped",
+    kaelovunWarnings: "Warnings",
     kaelovunInboxTitle: "_Inbox Queue",
     kaelovunAutoWatch: "Auto-watch _Inbox",
-    kaelovunDropTitle: "Drop PSD, AI, INDD, Affinity, or archive files",
+    kaelovunDropTitle: "Drop files or folders (subfolders included) to scan and process",
     kaelovunBrowse: "Browse files",
+    kaelovunBrowseFolder: "Scan folder",
     kaelovunProcessNext: "Process next",
+    kaelovunProcessAll: "Process all",
     kaelovunColFile: "File",
     kaelovunColType: "Type",
     kaelovunColSize: "Size",
@@ -1177,6 +1280,79 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandby: "Standby",
     kaelovunEventLog: "Event log (kaelovun-cli --json)",
     kaelovunNoEvents: "No events yet.",
+    kaelovunPause: "Pause queue",
+    kaelovunResume: "Resume queue",
+    kaelovunQueuePaused: "Queue paused after the current archive",
+    kaelovunResumeFailed: "Resume failed",
+    kaelovunConvertArchives: "Convert archives",
+    kaelovunSettingsReset: "Reset settings",
+    kaelovunSettingsBasic: "Archive profile",
+    kaelovunSettingsAdvanced: "Compression, safety, and tools",
+    kaelovunSolid: "Solid mode",
+    kaelovunSolidSolid: "Solid",
+    kaelovunSolidType: "Group by type",
+    kaelovunSolidOff: "Off",
+    kaelovunDictMb: "Dictionary (MB)",
+    kaelovunRecoveryPct: "Recovery record (%)",
+    kaelovunThreads: "Threads (0 = auto)",
+    kaelovunStorePrecompressed: "Store already-compressed files",
+    kaelovunTestArchive: "Test archive after creation",
+    kaelovunExportPreviews: "Export previews and thumbnails",
+    kaelovunMaxExtractGb: "Extraction limit (GB)",
+    kaelovunMaxRatio: "Max unpack ratio",
+    kaelovunRatioFloorMb: "Ratio floor (MB)",
+    kaelovunMaxFiles: "Max files per archive",
+    kaelovunSevenzipPath: "7-Zip path",
+    kaelovunSevenzipPlaceholder: "Leave blank to auto-detect",
+    kaelovunWorkspacePath: "Workspace folder",
+    kaelovunWorkspacePlaceholder: "Leave blank for the system temp folder",
+    kaelovunAfterConvert: "After conversion",
+    kaelovunAfterKeep: "Keep original",
+    kaelovunAfterRecycle: "Send original to Recycle Bin",
+    kaelovunNamingMode: "Naming mode",
+    kaelovunNamingManual: "Manual",
+    kaelovunNamingAutomation: "Automation",
+    kaelovunKeepOriginal: "Keep original after conversion",
+    kaelovunNoCleanup: "Keep temporary workspace files",
+    kaelovunNoCleanupHint: "Debug option: leaves extracted temp files in place for inspection.",
+    kaelovunRevealNone: "No archive to reveal yet.",
+    kaelovunResumeNone: "No incomplete jobs from last session",
+    kaelovunReportsTitle: "Archive Reports",
+    kaelovunNoReports: "No archive reports yet.",
+    kaelovunReportCopy: "Copy",
+    kaelovunReportCopyLatest: "Copy latest report",
+    kaelovunRevealArchive: "Reveal archive",
+    kaelovunClearReports: "Clear",
+    kaelovunCopyFailed: "Could not copy the report to the clipboard.",
+
+    convertTitle: "Convert Archives",
+    convertSubtitle: "Convert archives or folders using the target, compression, and original handling from Archive settings.",
+    convertInputsLabel: "Archives and folders to convert",
+    convertAddFiles: "Add archives",
+    convertAddFolder: "Add folder",
+    convertClear: "Clear list",
+    convertRemove: "Remove",
+    convertEmpty: "No archives or folders added yet. Drop them here or use the buttons.",
+    convertTarget: "Target format",
+    convertLevel: "Compression",
+    convertOriginal: "Original files",
+    convertOutputDir: "Output folder",
+    convertOutputDirPlaceholder: "Leave blank to write beside each archive",
+    convertPassword: "Password",
+    convertOnlyIfSmaller: "Only keep conversion when smaller",
+    convertRecursive: "Include subfolders",
+    convertParanoid: "Paranoid verification",
+    convertPreview: "Preview",
+    convertRun: "Convert",
+    convertStop: "Stop",
+    convertClose: "Close",
+    convertRecycleWarning: "The original files will be sent to the Recycle Bin after a successful conversion.",
+    convertRecycleConfirm: "Confirm and convert",
+    convertRecycleCancel: "Back",
+    convertNoInputs: "Add at least one archive or folder.",
+    convertResults: "Results",
+    convertNoResults: "No conversion results yet.",
+    convertScanSettingsHint: "Target, level, and original handling are read from Archive settings.",
 
     dupsSubtitle: "Exact copies, overlapping packages, and shared embedded files.",
     dupsUndoLast: "Undo last resolve",
@@ -1270,7 +1446,9 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     namingEntries: "Classified entries",
     namingCancel: "Cancel",
     namingSkip: "Skip for later",
+    namingUseDefaultsRest: "Use defaults for remaining",
     namingConfirm: "Confirm & archive",
+    namingHistoryHint: "Up and Down recall saved names. Tab completes a prefix.",
 
     viewerPreview: "Preview",
     viewerNoPreview: "No Preview Available",
@@ -1464,6 +1642,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     sc_page_prev: "Previous Page",
     sc_quick_look: "Quick Preview / Viewer",
     sc_compare_versions: "Compare Stacked Versions",
+    sc_open_archive: "Open Archive in Default App",
+    sc_open_stack_archives: "Open All Stack Archives",
     sc_slide_prev: "Previous Stack Slide",
     sc_slide_next: "Next Stack Slide",
     sc_toggle_favorite: "Toggle Favorite",
@@ -1523,7 +1703,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
 
     assistantProtocolOpenAI: "OpenAI-compatible",
     assistantProtocolAnthropic: "Anthropic Messages",
-    aboutLicenseName: "PolyForm Noncommercial 1.0.0",
+    aboutLicenseName: "PolyForm Non-Commercial v1.0.0",
 
     toastSettingsExported: "Exported Evoury and Kaelovun settings JSON",
     toastClearedBasket: "Cleared project basket",
@@ -1567,8 +1747,13 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     toastInboxPathMissing: "No local file path for this _Inbox item. Drop the file into a watched _Inbox folder first.",
     toastIngested: "Ingested",
     toastCancellingJob: "Cancelling Kaelovun job...",
+    toastSettingsReset: "Kaelovun archive settings reset to defaults",
+    toastConvertPreviewDone: "Conversion preview ready",
+    toastResumeDone: "Resumed incomplete Kaelovun jobs",
     toastWorkspaceReset: "Workspace reset. Library and local data cleared.",
     toastShortcutUpdated: "Shortcut updated",
+    toastOpenArchiveDesktopOnly: "Opening archives in the default app is only available in the desktop app",
+    toastOpenArchiveFailed: "Could not open archive",
 
     linkVersionSearchPlaceholder: "Search assets to link as a version...",
     linkVersionNoMatches: "No matching assets",
@@ -1722,6 +1907,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     moreInfo: "اطلاعات بیشتر...",
     convertSmallest: "کوچک‌ترین فرمت",
     compareWith: "مقایسه با",
+    openArchive: "??? ???? ?????",
+    openAllArchives: "??? ???? ???",
+    openAllStackArchives: "??? ???? ??? ???????? ????",
+    altsWord: "????",
     versionStack: "پشته نسخه‌ها",
     versionStackHint: "کارت دیگری را روی این کارت بکشید یا از پایین پیوند دهید.",
     customStackTitlePlaceholder: "عنوان دلخواه پشته...",
@@ -1922,11 +2111,17 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandalone: "نسخه مستقل",
     kaelovunPipeline: "پایپ‌لاین",
     kaelovunCancel: "لغو",
+    kaelovunProcessed: "پردازش‌شده",
+    kaelovunFailed: "ناموفق",
+    kaelovunSkipped: "ردشده",
+    kaelovunWarnings: "هشدارها",
     kaelovunInboxTitle: "صف _Inbox",
     kaelovunAutoWatch: "پایش خودکار _Inbox",
-    kaelovunDropTitle: "فایل‌های PSD، AI، INDD، Affinity یا آرشیو را اینجا رها کنید",
+    kaelovunDropTitle: "فایل‌ها یا پوشه‌ها (با همه زیرپوشه‌ها) را برای اسکن و پردازش اینجا رها کنید",
     kaelovunBrowse: "انتخاب فایل",
+    kaelovunBrowseFolder: "اسکن پوشه",
     kaelovunProcessNext: "پردازش بعدی",
+    kaelovunProcessAll: "پردازش همه",
     kaelovunColFile: "فایل",
     kaelovunColType: "نوع",
     kaelovunColSize: "اندازه",
@@ -1946,6 +2141,79 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandby: "آماده‌باش",
     kaelovunEventLog: "گزارش رویدادها (kaelovun-cli --json)",
     kaelovunNoEvents: "هنوز رویدادی ثبت نشده است.",
+    kaelovunPause: "توقف صف",
+    kaelovunResume: "ادامه صف",
+    kaelovunQueuePaused: "صف پس از آرشیو فعلی متوقف می‌شود",
+    kaelovunResumeFailed: "ادامه کارهای ناموفق",
+    kaelovunConvertArchives: "تبدیل آرشیوها",
+    kaelovunSettingsReset: "بازنشانی تنظیمات",
+    kaelovunSettingsBasic: "نمای آرشیو",
+    kaelovunSettingsAdvanced: "فشرده‌سازی، ایمنی و ابزارها",
+    kaelovunSolid: "حالت پیوسته",
+    kaelovunSolidSolid: "پیوسته",
+    kaelovunSolidType: "گروه‌بندی بر اساس نوع",
+    kaelovunSolidOff: "خاموش",
+    kaelovunDictMb: "دیکشنری (مگابایت)",
+    kaelovunRecoveryPct: "رکورد بازیابی (درصد)",
+    kaelovunThreads: "نخ‌ها (0 = خودکار)",
+    kaelovunStorePrecompressed: "ذخیره فایل‌های از قبل فشرده‌شده",
+    kaelovunTestArchive: "آزمایش آرشیو پس از ساخت",
+    kaelovunExportPreviews: "خروجی پیش‌نمایش و بندانگشتی",
+    kaelovunMaxExtractGb: "محدودیت استخراج (گیگابایت)",
+    kaelovunMaxRatio: "حداکثر نسبت استخراج",
+    kaelovunRatioFloorMb: "حداقل پایه نسبت (مگابایت)",
+    kaelovunMaxFiles: "حداکثر فایل در هر آرشیو",
+    kaelovunSevenzipPath: "مسیر 7-Zip",
+    kaelovunSevenzipPlaceholder: "برای تشخیص خودکار خالی بگذارید",
+    kaelovunWorkspacePath: "پوشه فضای کار",
+    kaelovunWorkspacePlaceholder: "برای پوشه موقت سیستم خالی بگذارید",
+    kaelovunAfterConvert: "پس از تبدیل",
+    kaelovunAfterKeep: "نگه داشتن فایل اصلی",
+    kaelovunAfterRecycle: "فرستادن فایل اصلی به سطل بازیافت",
+    kaelovunNamingMode: "حالت نام‌گذاری",
+    kaelovunNamingManual: "دستی",
+    kaelovunNamingAutomation: "خودکار",
+    kaelovunKeepOriginal: "نگه داشتن فایل اصلی پس از تبدیل",
+    kaelovunNoCleanup: "نگه داشتن فایل‌های موقت فضای کار",
+    kaelovunNoCleanupHint: "گزینه اشکال‌زدایی: فایل‌های موقت استخراج‌شده را برای بررسی نگه می‌دارد.",
+    kaelovunRevealNone: "هنوز آرشیوی برای نمایش وجود ندارد.",
+    kaelovunResumeNone: "کار ناتمامی از نشست قبلی وجود ندارد",
+    kaelovunReportsTitle: "گزارش‌های آرشیو",
+    kaelovunNoReports: "هنوز گزارش آرشیوی ثبت نشده است.",
+    kaelovunReportCopy: "کپی",
+    kaelovunReportCopyLatest: "کپی آخرین گزارش",
+    kaelovunRevealArchive: "نمایش آرشیو",
+    kaelovunClearReports: "پاک کردن",
+    kaelovunCopyFailed: "کپی گزارش در کلیپ‌بورد ممکن نشد.",
+
+    convertTitle: "تبدیل آرشیوها",
+    convertSubtitle: "آرشیوها یا پوشه‌ها را با مقصد، فشرده‌سازی و رفتار فایل اصلی از تنظیمات آرشیو تبدیل کنید.",
+    convertInputsLabel: "آرشیوها و پوشه‌های برای تبدیل",
+    convertAddFiles: "افزودن آرشیو",
+    convertAddFolder: "افزودن پوشه",
+    convertClear: "پاک کردن فهرست",
+    convertRemove: "حذف",
+    convertEmpty: "هنوز آرشیو یا پوشه‌ای افزوده نشده است. آن‌ها را اینجا رها کنید یا از دکمه‌ها استفاده کنید.",
+    convertTarget: "فرمت مقصد",
+    convertLevel: "فشرده‌سازی",
+    convertOriginal: "فایل‌های اصلی",
+    convertOutputDir: "پوشه خروجی",
+    convertOutputDirPlaceholder: "برای نوشتن کنار هر آرشیو خالی بگذارید",
+    convertPassword: "گذرواژه",
+    convertOnlyIfSmaller: "نگه داشتن تبدیل فقط وقتی کوچک‌تر است",
+    convertRecursive: "شامل زیرپوشه‌ها",
+    convertParanoid: "اعتبارسنجی سخت‌گیرانه",
+    convertPreview: "پیش‌نمایش",
+    convertRun: "تبدیل",
+    convertStop: "توقف",
+    convertClose: "بستن",
+    convertRecycleWarning: "فایل‌های اصلی پس از تبدیل موفق به سطل بازیافت فرستاده می‌شوند.",
+    convertRecycleConfirm: "تایید و تبدیل",
+    convertRecycleCancel: "بازگشت",
+    convertNoInputs: "حداقل یک آرشیو یا پوشه اضافه کنید.",
+    convertResults: "نتایج",
+    convertNoResults: "هنوز نتیجه‌ای ثبت نشده است.",
+    convertScanSettingsHint: "مقصد، سطح و رفتار فایل اصلی از تنظیمات آرشیو خوانده می‌شوند.",
 
     dupsSubtitle: "کپی‌های دقیق، بسته‌های هم‌پوشان و فایل‌های داخلی مشترک.",
     dupsUndoLast: "واگرد آخرین پاک‌سازی",
@@ -2039,7 +2307,9 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     namingEntries: "موارد شناسایی‌شده",
     namingCancel: "لغو",
     namingSkip: "رد کردن فعلا",
+    namingUseDefaultsRest: "استفاده از نام‌های پیش‌فرض برای بقیه",
     namingConfirm: "تایید و آرشیو",
+    namingHistoryHint: "کلیدهای بالا و پایین نام‌های ذخیره‌شده را فرامی‌خوانند. Tab پیشوند را کامل می‌کند.",
 
     viewerPreview: "پیش‌نمایش",
     viewerNoPreview: "پیش‌نمایشی موجود نیست",
@@ -2233,6 +2503,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     sc_page_prev: "صفحه قبل",
     sc_quick_look: "پیش‌نمایش سریع / نمایشگر",
     sc_compare_versions: "مقایسه نسخه‌های پشته",
+    sc_open_archive: "??? ???? ????? ?? ?????? ???????",
+    sc_open_stack_archives: "??? ???? ??? ???????? ????",
     sc_slide_prev: "اسلاید قبلی پشته",
     sc_slide_next: "اسلاید بعدی پشته",
     sc_toggle_favorite: "تغییر وضعیت برگزیده",
@@ -2292,7 +2564,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
 
     assistantProtocolOpenAI: "سازگار با OpenAI",
     assistantProtocolAnthropic: "پیام‌های Anthropic",
-    aboutLicenseName: "مجوز PolyForm Noncommercial 1.0.0",
+    aboutLicenseName: "مجوز PolyForm Non-Commercial v1.0.0",
 
     toastSettingsExported: "تنظیمات Evoury و Kaelovun به‌صورت JSON خروجی گرفته شد",
     toastClearedBasket: "سبد پروژه پاک شد",
@@ -2336,8 +2608,13 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     toastInboxPathMissing: "مسیر فایل محلی برای این مورد _Inbox پیدا نشد. ابتدا فایل را داخل پوشه _Inbox تحت نظر بیندازید.",
     toastIngested: "وارد شد",
     toastCancellingJob: "در حال لغو کار کائلوون...",
+    toastSettingsReset: "تنظیمات آرشیو کائلوون به پیش‌فرض بازنشانی شد",
+    toastConvertPreviewDone: "پیش‌نمایش تبدیل آماده است",
+    toastResumeDone: "کارهای ناتمام کائلوون ادامه یافت",
     toastWorkspaceReset: "محیط کاری بازنشانی شد. کتابخانه و داده‌های محلی پاک شدند.",
     toastShortcutUpdated: "میان‌بر به‌روزرسانی شد",
+    toastOpenArchiveDesktopOnly: "??? ???? ????? ?? ?????? ??????? ??? ?? ???? ?????? ?? ????? ???",
+    toastOpenArchiveFailed: "??? ???? ????? ???? ???",
 
     linkVersionSearchPlaceholder: "جستجوی دارایی برای پیوند به‌عنوان نسخه...",
     linkVersionNoMatches: "دارایی هم‌خوانی پیدا نشد",
@@ -2491,6 +2768,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     moreInfo: "Weitere Infos...",
     convertSmallest: "Kleinstes Format",
     compareWith: "Vergleichen mit",
+    openArchive: "Archiv ?ffnen",
+    openAllArchives: "Alle ?ffnen",
+    openAllStackArchives: "Alle Stapelarchive ?ffnen",
+    altsWord: "Varianten",
     versionStack: "Versionsstapel",
     versionStackHint: "Eine andere Karte hierher ziehen oder unten verknüpfen.",
     customStackTitlePlaceholder: "Eigener Stapeltitel...",
@@ -2691,11 +2972,17 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandalone: "Eigenständig",
     kaelovunPipeline: "Pipeline",
     kaelovunCancel: "Abbrechen",
+    kaelovunProcessed: "Verarbeitet",
+    kaelovunFailed: "Fehlgeschlagen",
+    kaelovunSkipped: "Übersprungen",
+    kaelovunWarnings: "Warnungen",
     kaelovunInboxTitle: "_Inbox-Warteschlange",
     kaelovunAutoWatch: "_Inbox überwachen",
-    kaelovunDropTitle: "PSD-, AI-, INDD-, Affinity- oder Archivdateien hier ablegen",
+    kaelovunDropTitle: "Dateien oder Ordner (inklusive Unterordner) zum Scannen und Verarbeiten hier ablegen",
     kaelovunBrowse: "Dateien wählen",
+    kaelovunBrowseFolder: "Ordner scannen",
     kaelovunProcessNext: "Nächstes verarbeiten",
+    kaelovunProcessAll: "Alle verarbeiten",
     kaelovunColFile: "Datei",
     kaelovunColType: "Typ",
     kaelovunColSize: "Größe",
@@ -2715,6 +3002,79 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     kaelovunStandby: "Bereitschaft",
     kaelovunEventLog: "Ereignisprotokoll (kaelovun-cli --json)",
     kaelovunNoEvents: "Noch keine Ereignisse.",
+    kaelovunPause: "Warteschlange pausieren",
+    kaelovunResume: "Warteschlange fortsetzen",
+    kaelovunQueuePaused: "Warteschlange pausiert nach dem aktuellen Archiv",
+    kaelovunResumeFailed: "Fehlgeschlagene fortsetzen",
+    kaelovunConvertArchives: "Archive konvertieren",
+    kaelovunSettingsReset: "Einstellungen zurücksetzen",
+    kaelovunSettingsBasic: "Archivprofil",
+    kaelovunSettingsAdvanced: "Komprimierung, Sicherheit und Werkzeuge",
+    kaelovunSolid: "Solid-Modus",
+    kaelovunSolidSolid: "Solid",
+    kaelovunSolidType: "Nach Typ gruppieren",
+    kaelovunSolidOff: "Aus",
+    kaelovunDictMb: "Wörterbuch (MB)",
+    kaelovunRecoveryPct: "Wiederherstellungsdaten (%)",
+    kaelovunThreads: "Threads (0 = automatisch)",
+    kaelovunStorePrecompressed: "Bereits komprimierte Dateien speichern",
+    kaelovunTestArchive: "Archiv nach Erstellung testen",
+    kaelovunExportPreviews: "Vorschauen und Miniaturbilder exportieren",
+    kaelovunMaxExtractGb: "Entpacklimit (GB)",
+    kaelovunMaxRatio: "Maximales Entpackverhältnis",
+    kaelovunRatioFloorMb: "Verhältnis-Untergrenze (MB)",
+    kaelovunMaxFiles: "Maximale Dateien pro Archiv",
+    kaelovunSevenzipPath: "7-Zip-Pfad",
+    kaelovunSevenzipPlaceholder: "Leer lassen für automatische Erkennung",
+    kaelovunWorkspacePath: "Arbeitsordner",
+    kaelovunWorkspacePlaceholder: "Leer lassen für den System-Temp-Ordner",
+    kaelovunAfterConvert: "Nach der Konvertierung",
+    kaelovunAfterKeep: "Original behalten",
+    kaelovunAfterRecycle: "Original in den Papierkorb verschieben",
+    kaelovunNamingMode: "Benennungsmodus",
+    kaelovunNamingManual: "Manuell",
+    kaelovunNamingAutomation: "Automatisch",
+    kaelovunKeepOriginal: "Original nach der Konvertierung behalten",
+    kaelovunNoCleanup: "Temporäre Arbeitsdateien behalten",
+    kaelovunNoCleanupHint: "Debug-Option: lässt entpackte Temp-Dateien zur Prüfung liegen.",
+    kaelovunRevealNone: "Noch kein Archiv zum Anzeigen vorhanden.",
+    kaelovunResumeNone: "Keine unvollständigen Vorgänge aus der letzten Sitzung",
+    kaelovunReportsTitle: "Archivberichte",
+    kaelovunNoReports: "Noch keine Archivberichte.",
+    kaelovunReportCopy: "Kopieren",
+    kaelovunReportCopyLatest: "Letzten Bericht kopieren",
+    kaelovunRevealArchive: "Archiv anzeigen",
+    kaelovunClearReports: "Leeren",
+    kaelovunCopyFailed: "Bericht konnte nicht in die Zwischenablage kopiert werden.",
+
+    convertTitle: "Archive konvertieren",
+    convertSubtitle: "Archive oder Ordner mit Zielformat, Komprimierung und Originalbehandlung aus den Archiveinstellungen konvertieren.",
+    convertInputsLabel: "Zu konvertierende Archive und Ordner",
+    convertAddFiles: "Archive hinzufügen",
+    convertAddFolder: "Ordner hinzufügen",
+    convertClear: "Liste leeren",
+    convertRemove: "Entfernen",
+    convertEmpty: "Noch keine Archive oder Ordner hinzugefügt. Hier ablegen oder Schaltflächen verwenden.",
+    convertTarget: "Zielformat",
+    convertLevel: "Komprimierung",
+    convertOriginal: "Originaldateien",
+    convertOutputDir: "Ausgabeordner",
+    convertOutputDirPlaceholder: "Leer lassen, um neben jedem Archiv zu schreiben",
+    convertPassword: "Passwort",
+    convertOnlyIfSmaller: "Konvertierung nur behalten, wenn kleiner",
+    convertRecursive: "Unterordner einbeziehen",
+    convertParanoid: "Paranoide Prüfung",
+    convertPreview: "Vorschau",
+    convertRun: "Konvertieren",
+    convertStop: "Stoppen",
+    convertClose: "Schließen",
+    convertRecycleWarning: "Die Originaldateien werden nach erfolgreicher Konvertierung in den Papierkorb verschoben.",
+    convertRecycleConfirm: "Bestätigen und konvertieren",
+    convertRecycleCancel: "Zurück",
+    convertNoInputs: "Mindestens ein Archiv oder einen Ordner hinzufügen.",
+    convertResults: "Ergebnisse",
+    convertNoResults: "Noch keine Konvertierungsergebnisse.",
+    convertScanSettingsHint: "Ziel, Stufe und Originalbehandlung werden aus den Archiveinstellungen gelesen.",
 
     dupsSubtitle: "Exakte Kopien, überlappende Pakete und gemeinsame eingebettete Dateien.",
     dupsUndoLast: "Letzte Bereinigung rückgängig",
@@ -2808,7 +3168,9 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     namingEntries: "Erkannte Einträge",
     namingCancel: "Abbrechen",
     namingSkip: "Später",
+    namingUseDefaultsRest: "Standardnamen für den Rest",
     namingConfirm: "Bestätigen & archivieren",
+    namingHistoryHint: "Pfeil hoch und runter rufen gespeicherte Namen auf. Tab vervollständigt ein Präfix.",
 
     viewerPreview: "Vorschau",
     viewerNoPreview: "Keine Vorschau verfügbar",
@@ -3002,6 +3364,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     sc_page_prev: "Vorherige Seite",
     sc_quick_look: "Schnellvorschau / Ansicht",
     sc_compare_versions: "Gestapelte Versionen vergleichen",
+    sc_open_archive: "Archiv in Standard-App ?ffnen",
+    sc_open_stack_archives: "Alle Stapelarchive ?ffnen",
     sc_slide_prev: "Vorherige Stapel-Folie",
     sc_slide_next: "Nächste Stapel-Folie",
     sc_toggle_favorite: "Favorit umschalten",
@@ -3061,7 +3425,7 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
 
     assistantProtocolOpenAI: "OpenAI-kompatibel",
     assistantProtocolAnthropic: "Anthropic Messages",
-    aboutLicenseName: "PolyForm-Noncommercial-1.0.0-Lizenz",
+    aboutLicenseName: "PolyForm Non-Commercial v1.0.0",
 
     toastSettingsExported: "Evoury- und Kaelovun-Einstellungen als JSON exportiert",
     toastClearedBasket: "Projektkorb geleert",
@@ -3105,8 +3469,13 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
     toastInboxPathMissing: "Kein lokaler Dateipfad für dieses _Inbox-Element. Datei zuerst in einen überwachten _Inbox-Ordner legen.",
     toastIngested: "Importiert",
     toastCancellingJob: "Kaelovun-Vorgang wird abgebrochen...",
+    toastSettingsReset: "Kaelovun-Archiveinstellungen auf Standard zurückgesetzt",
+    toastConvertPreviewDone: "Konvertierungsvorschau bereit",
+    toastResumeDone: "Unvollständige Kaelovun-Vorgänge fortgesetzt",
     toastWorkspaceReset: "Arbeitsbereich zurückgesetzt. Mediathek und lokale Daten wurden gelöscht.",
     toastShortcutUpdated: "Kurzbefehl aktualisiert",
+    toastOpenArchiveDesktopOnly: "Archive in der Standard-App zu ?ffnen ist nur in der Desktop-App verf?gbar",
+    toastOpenArchiveFailed: "Archiv konnte nicht ge?ffnet werden",
 
     linkVersionSearchPlaceholder: "Assets suchen, um sie als Version zu verknüpfen...",
     linkVersionNoMatches: "Keine passenden Assets",
@@ -3165,6 +3534,8 @@ export function getShortcutActionLabel(id: string, fallback: string, t: Translat
     page_next: t.sc_page_next,
     page_prev: t.sc_page_prev,
     quick_look: t.sc_quick_look,
+    open_archive: t.sc_open_archive,
+    open_stack_archives: t.sc_open_stack_archives,
     compare_versions: t.sc_compare_versions,
     slide_prev: t.sc_slide_prev,
     slide_next: t.sc_slide_next,

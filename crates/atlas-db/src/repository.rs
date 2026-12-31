@@ -1,10 +1,12 @@
 use crate::migrations;
 use atlas_core::{
-    compute_smart_tags, extract_embedded_fonts, get_asset_license_summary, search_assets,
-    ArchiveEntry, ArchiveFormat, Asset, Collection, IntegrityStatus, LibraryRoot, LibraryStats,
-    LicenseTier, NoteItem, PageResult, Project, SavedSearch, TaskItem, VersionHistoryEntry,
+    compute_smart_tags, extract_embedded_fonts, get_asset_license_summary, matches_query,
+    parse_query, ArchiveEntry, ArchiveFormat, Asset, Collection, IntegrityStatus,
+    LibraryRoot, LibraryStats, LicenseTier, NoteItem, PageResult, ParsedQuery, Project,
+    SavedSearch, TaskItem, VersionHistoryEntry,
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -378,6 +380,13 @@ impl EvouryDb {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Search and paginate catalog assets entirely in SQLite.
+    ///
+    /// Most query operators (`ext:`, `has:`, `tag:`, `rating>=`, `integrity:` and
+    /// free-text terms) compile into indexed WHERE clauses so only the requested
+    /// page of rows is ever decoded. The license-tier and version-stack operators
+    /// depend on Rust-side helpers, so those rarer queries filter the SQL-matched
+    /// candidates in Rust to keep exact parity with `atlas_core::search_assets`.
     pub fn search_and_paginate(
         &self,
         query: &str,
@@ -385,16 +394,55 @@ impl EvouryDb {
         page_size: usize,
         include_trashed: bool,
     ) -> Result<PageResult<Asset>, DbError> {
-        let all = self.list_assets(include_trashed)?;
-        let filtered = if query.trim().is_empty() {
-            all
-        } else {
-            search_assets(&all, query, include_trashed)
+        let size = page_size.max(1);
+        let parsed = parse_query(query);
+        let needs_rust_filter = parsed.license_filter.is_some()
+            || parsed.has_flags.iter().any(|flag| flag == "stack");
+        let (where_sql, params) = build_search_where(&parsed, include_trashed);
+        let conn = self.conn.lock().map_err(|_| DbError::LockPoisoned)?;
+
+        if needs_rust_filter {
+            let sql = format!("{SELECT_ASSET_SQL} {where_sql} ORDER BY modified_at DESC");
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(params.iter()), row_to_asset)?;
+            let candidates = rows
+                .collect::<rusqlite::Result<Vec<Asset>>>()?
                 .into_iter()
-                .cloned()
-                .collect()
-        };
-        Ok(PageResult::paginate(filtered, page, page_size))
+                .filter(|asset| matches_query(asset, &parsed))
+                .collect();
+            return Ok(PageResult::paginate(candidates, page, size));
+        }
+
+        let count_sql = format!("SELECT COUNT(*) FROM library_assets {where_sql}");
+        let total_items = conn.query_row(
+            &count_sql,
+            params_from_iter(params.iter()),
+            |row| row.get::<_, i64>(0),
+        )? as usize;
+        let total_pages = total_items.div_ceil(size).max(1);
+        let page = page.clamp(1, total_pages);
+        let start = (page - 1) * size;
+        let end = (start + size).min(total_items);
+
+        let mut page_params = params;
+        page_params.push(SqlValue::Integer(size as i64));
+        page_params.push(SqlValue::Integer(start as i64));
+        let page_sql = format!(
+            "{SELECT_ASSET_SQL} {where_sql} ORDER BY modified_at DESC LIMIT ? OFFSET ?"
+        );
+        let mut stmt = conn.prepare(&page_sql)?;
+        let rows = stmt.query_map(params_from_iter(page_params.iter()), row_to_asset)?;
+        let items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+
+        Ok(PageResult {
+            items,
+            page,
+            page_size: size,
+            total_items,
+            total_pages,
+            start_index: if total_items == 0 { 0 } else { start + 1 },
+            end_index: end,
+        })
     }
 
     pub fn fts_match_ids(&self, term: &str) -> Result<Vec<String>, DbError> {
@@ -818,6 +866,100 @@ impl EvouryDb {
     }
 }
 
+/// Translate a parsed search query into a parameterized SQL WHERE clause over
+/// `library_assets` (with correlated `package_files` lookups for archive entries).
+/// License-tier and `has:stack` filters are intentionally omitted here and handled
+/// by the Rust fallback in `search_and_paginate`.
+fn build_search_where(parsed: &ParsedQuery, include_trashed: bool) -> (String, Vec<SqlValue>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<SqlValue> = Vec::new();
+
+    if !include_trashed {
+        clauses.push("trashed = 0".to_string());
+    }
+    if let Some(min_rating) = parsed.min_rating {
+        clauses.push("rating >= ?".to_string());
+        params.push(SqlValue::Integer(min_rating as i64));
+    }
+    if let Some(integrity) = parsed.integrity_filter {
+        clauses.push("integrity_status = ?".to_string());
+        params.push(SqlValue::Text(integrity.as_str().to_string()));
+    }
+
+    for ext in &parsed.extensions {
+        let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+        clauses.push(
+            "(LOWER(archive_format) = ? OR EXISTS (SELECT 1 FROM package_files pf \
+             WHERE pf.asset_id = library_assets.id AND pf.is_dir = 0 \
+             AND LOWER(pf.inner_path) LIKE ? ESCAPE '\\'))"
+                .to_string(),
+        );
+        params.push(SqlValue::Text(ext.clone()));
+        params.push(SqlValue::Text(format!("%.{}", escape_like(&ext))));
+    }
+
+    for flag in &parsed.has_flags {
+        match flag.as_str() {
+            "sidecar" => clauses.push("has_sidecar = 1".to_string()),
+            "fonts" | "font" => clauses.push(entry_suffix_clause(&[".ttf", ".otf", ".woff", ".woff2"], &mut params)),
+            "psd" => clauses.push(entry_suffix_clause(&[".psd", ".psb"], &mut params)),
+            "3d" => clauses.push(entry_suffix_clause(&[".glb", ".obj", ".fbx", ".blend"], &mut params)),
+            // `stack` is handled by the Rust fallback; unknown flags match anything.
+            _ => {}
+        }
+    }
+
+    for tag in &parsed.tag_filters {
+        let lowered = tag.to_ascii_lowercase();
+        clauses.push(
+            "(instr(LOWER(tags_json), ?) > 0 OR instr(LOWER(smart_tags_json), ?) > 0)".to_string(),
+        );
+        params.push(SqlValue::Text(lowered.clone()));
+        params.push(SqlValue::Text(lowered));
+    }
+
+    for term in &parsed.terms {
+        clauses.push(
+            "(instr(LOWER(name), ?) > 0 OR instr(LOWER(folder), ?) > 0 \
+             OR instr(LOWER(notes), ?) > 0 OR instr(LOWER(tags_json), ?) > 0 \
+             OR instr(LOWER(smart_tags_json), ?) > 0 \
+             OR EXISTS (SELECT 1 FROM package_files pf \
+             WHERE pf.asset_id = library_assets.id AND instr(LOWER(pf.inner_path), ?) > 0))"
+                .to_string(),
+        );
+        for _ in 0..6 {
+            params.push(SqlValue::Text(term.clone()));
+        }
+    }
+
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    (where_sql, params)
+}
+
+fn escape_like(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn entry_suffix_clause(suffixes: &[&str], params: &mut Vec<SqlValue>) -> String {
+    let mut checks = Vec::with_capacity(suffixes.len());
+    for suffix in suffixes {
+        checks.push("LOWER(pf.inner_path) LIKE ? ESCAPE '\\'".to_string());
+        params.push(SqlValue::Text(format!("%{suffix}")));
+    }
+    format!(
+        "EXISTS (SELECT 1 FROM package_files pf WHERE pf.asset_id = library_assets.id \
+         AND pf.is_dir = 0 AND ({}))",
+        checks.join(" OR ")
+    )
+}
+
 const SELECT_ASSET_SQL: &str = r#"
 SELECT
     id, name, folder, archive_path, archive_format, size_bytes, preview_url,
@@ -895,6 +1037,7 @@ fn row_to_asset(row: &rusqlite::Row<'_>) -> rusqlite::Result<Asset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use atlas_core::search_assets;
 
     #[test]
     fn fts5_indexes_embedded_archive_filenames() {
@@ -997,6 +1140,96 @@ mod tests {
             modified_at: "2026-12-01T00:00:00Z".into(),
             history: vec![],
         }
+    }
+
+    #[test]
+    fn search_and_paginate_matches_in_memory_search_and_pages_in_sql() {
+        let db = EvouryDb::open_in_memory().unwrap();
+        let mut a1 = minimal_asset("a1", "Editorial Box Mockup");
+        a1.modified_at = "2026-12-05T00:00:00Z".into();
+        a1.rating = 5;
+        a1.tags = vec!["luxury".into()];
+        a1.has_sidecar = true;
+        a1.stack_key = Some("manual:1".into());
+        a1.contents = vec![ArchiveEntry {
+            path: "Fonts/PlayfairDisplay-Bold.otf".into(),
+            size_bytes: 80000,
+            compressed_bytes: None,
+            is_dir: false,
+            category: "font".into(),
+            crc32: None,
+        }];
+        let mut a2 = minimal_asset("a2", "Poster Pack v2");
+        a2.modified_at = "2026-12-04T00:00:00Z".into();
+        a2.rating = 2;
+        a2.notes = "embossed letterpress".into();
+        a2.contents = vec![ArchiveEntry {
+            path: "src/poster.psd".into(),
+            size_bytes: 5000,
+            compressed_bytes: None,
+            is_dir: false,
+            category: "transformable".into(),
+            crc32: None,
+        }];
+        a2.license_text = Some("Royalty-free commercial use license".into());
+        let mut a3 = minimal_asset("a3", "Trashed Draft");
+        a3.modified_at = "2026-12-06T00:00:00Z".into();
+        a3.trashed = true;
+        a3.library_id = "lib-other".into();
+        let mut a4 = minimal_asset("a4", "Editorial Lamp v1");
+        a4.modified_at = "2026-12-03T00:00:00Z".into();
+        a4.rating = 4;
+        a4.license_text = Some("Personal use only".into());
+        for asset in [&a1, &a2, &a3, &a4] {
+            db.upsert_asset(asset).unwrap();
+        }
+
+        let queries = [
+            "",
+            "editorial",
+            "poster",
+            "ext:psd",
+            "ext:otf",
+            "ext:%",
+            "has:font",
+            "has:psd",
+            "has:sidecar",
+            "has:stack",
+            "tag:luxury",
+            "rating>=4",
+            "integrity:unverified",
+            "license:commercial",
+            "license:personal",
+            "license:missing",
+            "editorial rating>=4",
+        ];
+        for include_trashed in [false, true] {
+            let all = db.list_assets(include_trashed).unwrap();
+            for query in queries {
+                let expected: Vec<String> =
+                    search_assets(&all, query, include_trashed).into_iter().map(|a| a.id.clone()).collect();
+                let got = db.search_and_paginate(query, 1, 100, include_trashed).unwrap();
+                let got_ids: Vec<String> = got.items.iter().map(|a| a.id.clone()).collect();
+                assert_eq!(got_ids, expected, "query={query:?} include_trashed={include_trashed}");
+                assert_eq!(got.total_items, expected.len(), "total for {query:?}");
+            }
+        }
+
+        // Pagination uses SQL LIMIT/OFFSET and reports the clamped page metadata.
+        let page1 = db.search_and_paginate("", 1, 2, false).unwrap();
+        assert_eq!(page1.total_items, 3);
+        assert_eq!(page1.total_pages, 2);
+        assert_eq!(page1.items.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["a1", "a2"]);
+        assert_eq!((page1.start_index, page1.end_index), (1, 2));
+        let page2 = db.search_and_paginate("", 2, 2, false).unwrap();
+        assert_eq!(page2.items.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["a4"]);
+        assert_eq!((page2.start_index, page2.end_index), (3, 3));
+        let clamped = db.search_and_paginate("", 99, 2, false).unwrap();
+        assert_eq!(clamped.page, 2);
+        let empty = db.search_and_paginate("no-such-asset-xyz", 1, 10, false).unwrap();
+        assert_eq!(empty.total_items, 0);
+        assert_eq!(empty.total_pages, 1);
+        assert_eq!(empty.items.len(), 0);
     }
 
     #[test]

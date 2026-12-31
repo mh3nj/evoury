@@ -36,6 +36,8 @@ import {
   normalizeHexColor,
   parseVersionInfo,
   pickKeepCandidate,
+  sliceHydratedPage,
+  sortStackMembers,
   viewerKindFromFormat,
   type KeepRule,
 } from "../lib/catalog-logic";
@@ -43,10 +45,27 @@ import { extractAssetImageFeatures } from "../lib/palette";
 import { assetThumbSrc, isLegacyPlaceholderPreview } from "../lib/preview-url";
 import {
   INITIAL_PIPELINE_STATE,
+  appendArchiveReport,
+  normalizeInbox,
   reducePipelineEvent,
+  sanitizeNamingValue,
   serializeNamingReply,
+  toKaelovunReport,
+  upsertInboxItem,
   type PipelineProgressState,
 } from "../lib/kaelovun-protocol";
+import {
+  buildKaelovunConvertJobOptions,
+  buildKaelovunIngestOptions,
+  mapKaelovunSettingsToPrefs,
+  prefsToKaelovunSettings,
+  sanitizeArchivePrefsPatch,
+} from "../lib/kaelovun-settings";
+import {
+  NAME_HISTORY_LIMIT,
+  mergeNameHistory,
+  parseNameHistoryEvent,
+} from "../lib/name-history";
 import {
   DEFAULT_AI_CONFIG,
   type AIConfig,
@@ -81,6 +100,7 @@ import {
   toRustSavedSearch,
   toRustTask,
   type AtlasEventPayload,
+  type RustPluginJobResult,
   type RustStartupSettings,
 } from "../lib/tauri-bridge";
 import type {
@@ -88,8 +108,10 @@ import type {
   ArchiveFormat,
   Asset,
   Collection,
+  ConvertRunOptions,
   InboxItem,
   KaelovunEvent,
+  KaelovunReport,
   LibraryRoot,
   LibraryScanResult,
   MacroRecording,
@@ -161,6 +183,7 @@ interface PersistedSlice {
   language: LanguageCode;
   customThemes: StudioTheme[];
   archivePrefs: UnifiedArchivePrefs;
+  nameHistory: string[];
   inbox: InboxItem[];
   stackVersions: boolean;
   stackLabels: Record<string, string>;
@@ -292,8 +315,21 @@ function sanitizePersisted(parsed: Partial<PersistedSlice>): Partial<PersistedSl
   if (Array.isArray(parsed.activity)) {
     clean.activity = parsed.activity.filter((a) => !LEGACY_DEMO_ACTIVITY_IDS.has(a.id));
   }
+  if (Array.isArray(parsed.nameHistory)) {
+    const names: string[] = [];
+    for (const raw of parsed.nameHistory) {
+      if (typeof raw !== "string") continue;
+      const cleanName = raw.trim();
+      if (!cleanName || names.includes(cleanName)) continue;
+      names.push(cleanName);
+    }
+    clean.nameHistory = names.slice(-NAME_HISTORY_LIMIT);
+  }
   if (Array.isArray(parsed.inbox)) {
-    clean.inbox = parsed.inbox.filter((i) => !LEGACY_DEMO_INBOX_IDS.has(i.id));
+    clean.inbox = normalizeInbox(
+      parsed.inbox.filter((i) => !LEGACY_DEMO_INBOX_IDS.has(i.id)),
+      isTauriDesktop(),
+    );
   }
   if (Array.isArray(parsed.notes)) {
     clean.notes = parsed.notes.filter(
@@ -338,12 +374,93 @@ function persistState(slice: PersistedSlice): void {
 
 let _desktopUnlisten: (() => void) | null = null;
 let _desktopHydrating = false;
+// Bumped whenever a full asset window is reloaded so an in-flight progressive
+// hydration loop stops appending stale pages.
+let _assetReloadToken = 0;
+
+/** First paint only needs enough rows to fill the grid; the rest stream in. */
+const HYDRATE_FIRST_PAGE = 250;
+const HYDRATE_PAGE_SIZE = 750;
+/** Client-side catalog window cap. SQL paging supports far larger libraries. */
+const MAX_CLIENT_ASSETS = 5000;
+/** Desktop keeps a tiny localStorage cache for instant first paint before SQLite loads. */
+const LOCAL_ASSET_CACHE_LIMIT = 24;
+
+async function loadDesktopAssetWindow(firstPage?: {
+  items: unknown[];
+  totalItems: number;
+}): Promise<Asset[]> {
+  const out: Asset[] = [];
+  const first = firstPage
+    ? (firstPage.items as Parameters<typeof fromRustAsset>[0][]).map(fromRustAsset)
+    : [];
+  out.push(...first);
+  const total = firstPage ? firstPage.totalItems : Number.POSITIVE_INFINITY;
+  // Page offsets are computed from the page size passed on each call. The
+  // first paint uses HYDRATE_FIRST_PAGE rows, so page 1 with the larger page
+  // size is fetched next and its already-loaded prefix skipped. Jumping
+  // straight to page 2 would skip the rows between the two page sizes.
+  const firstPageSize = first.length;
+  let page = 1;
+  while (out.length < Math.min(total, MAX_CLIENT_ASSETS)) {
+    const res = await desktopCommands.listAssetsPaginated("", page, HYDRATE_PAGE_SIZE, true);
+    if (res.items.length === 0) break;
+    const fresh = sliceHydratedPage(res.items, page, firstPageSize);
+    out.push(...fresh.map(fromRustAsset));
+    if (res.items.length < HYDRATE_PAGE_SIZE) break;
+    page++;
+  }
+  return out;
+}
 
 function syncDesktop(label: string, fn: () => Promise<unknown>): void {
   if (!isTauriDesktop()) return;
   void fn().catch((err) => {
     console.warn(`[Evoury SQLite sync] ${label} failed:`, err);
   });
+}
+
+// One long-lived Kaelovun sidecar serves the whole auto-drained queue so
+// design apps stay open across rows and close once at queue end/cancel.
+let _kaelovunSessionOpen = false;
+
+type KaelovunJobRequest = {
+  pluginId: string;
+  mode: string;
+  inputs: string[];
+  options?: Record<string, unknown>;
+};
+
+async function runDesktopKaelovunSessionJob(
+  req: KaelovunJobRequest,
+): Promise<RustPluginJobResult> {
+  if (!_kaelovunSessionOpen) {
+    await desktopCommands.startKaelovunSession();
+    _kaelovunSessionOpen = true;
+  }
+  try {
+    return await desktopCommands.runKaelovunSessionJob(req);
+  } catch (err) {
+    const msg = errorMessage(err);
+    // If the sidecar exited between rows, start a fresh session once.
+    if (_kaelovunSessionOpen && /session/i.test(msg)) {
+      _kaelovunSessionOpen = false;
+      await desktopCommands.startKaelovunSession();
+      _kaelovunSessionOpen = true;
+      return await desktopCommands.runKaelovunSessionJob(req);
+    }
+    throw err;
+  }
+}
+
+async function closeDesktopKaelovunSession(): Promise<void> {
+  if (!_kaelovunSessionOpen) return;
+  _kaelovunSessionOpen = false;
+  try {
+    await desktopCommands.closeKaelovunSession();
+  } catch (err) {
+    console.warn("[Evoury Kaelovun] session close failed:", err);
+  }
 }
 
 function errorMessage(err: unknown): string {
@@ -393,14 +510,41 @@ interface EvouryState extends PersistedSlice {
   kaelovunLog: KaelovunEvent[];
   namingPrompt: NamingPromptState | null;
   engineHealth: { name: string; ok: boolean; detail: string }[] | null;
+  /** True while the user has paused the queue between assets. */
+  queuePaused: boolean;
+  /** Newest-first durable per-archive reports emitted by the sidecar. */
+  archiveReports: KaelovunReport[];
+  /** Convert Archives dialog activity (kept in sync with the convert job). */
+  convertDialogOpen: boolean;
+  convertRunning: boolean;
+  convertJobId: string | null;
+  convertEvents: KaelovunEvent[];
+  convertError: string | null;
+  convertCancelled: boolean;
+  /** True while a Resume Failed job is running. */
+  resumeRunning: boolean;
 
   // Desktop runtime & SQLite hydration state
   runtimeMode: "tauri" | "web";
   sqliteHydrated: boolean;
 
-  // Internal resolver for interactive naming pause/resume
+  // Internal resolver for interactive naming pause/resume (web fallback only)
   _namingResolver: ((reply: { action: "name" | "skip" | "cancel"; value?: string }) => void) | null;
   _cancelFlag: boolean;
+  /** Why the active desktop sidecar job was stopped ("skip" keeps the row queued). */
+  _cancelReason: "cancel" | "skip" | null;
+  /** True while a Kaelovun sidecar job is running (prevents overlapping jobs). */
+  _kaelovunBusy: boolean;
+  /** True while the queue is auto-draining every queued inbox row. */
+  _kaelovunDraining: boolean;
+  /** True after "Use defaults for remaining" for the active sidecar job. */
+  _autoNameRemaining: boolean;
+  /** Inbox row currently owned by the active sidecar job. */
+  _activeInboxId: string | null;
+  /** Rust job id of the currently running sidecar job (filled from stream events). */
+  _activeKaelovunJobId: string | null;
+  /** Append streamed events to convertEvents while a conversion runs. */
+  _convertCapture: boolean;
 
   // Actions
   hydrateFromDesktop: () => Promise<void>;
@@ -429,6 +573,8 @@ interface EvouryState extends PersistedSlice {
   closeViewer: () => void;
   openCompare: (aId: string, bId: string) => void;
   closeCompare: () => void;
+  openArchive: (assetId: string) => Promise<void>;
+  openStackArchives: (assetId: string) => Promise<void>;
 
   // Metadata & Undo
   updateAsset: (id: string, patch: Partial<Asset>, label?: string) => void;
@@ -497,19 +643,30 @@ interface EvouryState extends PersistedSlice {
   saveCustomTheme: (theme: StudioTheme) => void;
   deleteCustomTheme: (themeId: string) => void;
   updateArchivePrefs: (patch: Partial<UnifiedArchivePrefs>) => void;
+  resetArchivePrefs: () => Promise<void>;
   updateStartupSettings: (patch: Partial<RustStartupSettings>) => Promise<void>;
 
   // Kaelovun operations & Inbox
-  addInboxFile: (fileName: string, size: number, path?: string) => void;
+  addInboxFile: (fileName: string, size: number, path?: string, isDir?: boolean) => void;
   removeInboxItem: (id: string) => void;
   checkEngineHealth: () => Promise<void>;
   runDryRunPlan: (assetIds?: string[]) => Promise<void>;
   runIntegritySweep: (assetIds?: string[]) => Promise<void>;
   convertAssetFormat: (assetId: string, target: "7z" | "rar" | "zip" | "smallest") => Promise<void>;
+  runKaelovunConvert: (
+    options: ConvertRunOptions,
+  ) => Promise<{ ok: boolean; cancelled: boolean; jobId: string; error?: string } | null>;
+  setConvertDialogOpen: (open: boolean) => void;
+  resumeFailedKaelovun: () => Promise<void>;
   regeneratePreview: (assetId: string) => Promise<void>;
   runKaelovunIngest: (inboxItemId?: string) => Promise<void>;
-  submitNamingReply: (action: "name" | "skip" | "cancel", value?: string) => void;
-  cancelKaelovunJob: () => void;
+  pauseKaelovunJob: () => Promise<void>;
+  resumeKaelovunJob: () => Promise<void>;
+  submitNamingReply: (action: "name" | "nameRest" | "skip" | "cancel", value?: string) => Promise<void>;
+  cancelKaelovunJob: (reason?: "cancel" | "skip") => void;
+  revealPathInFileManager: (filePath: string) => Promise<void>;
+  revealLastArchive: () => Promise<void>;
+  clearArchiveReports: () => void;
   resetWorkspace: () => Promise<void>;
 
   // About, Shortcuts, Pagination & AI Assistant
@@ -576,11 +733,74 @@ const initialAssets = persisted.assets ?? SEED_ASSETS;
 export const useEvouryStore = create<EvouryState>((set, get) => {
   const snapshotAssets = (assets: Asset[]) => assets.map((a) => ({ ...a }));
 
+  // Serialize settings.json writes so overlapping toggles reach the sidecar in
+  // order and an older response never overwrites a newer local edit.
+  let settingsWriteChain: Promise<void> = Promise.resolve();
+  // Monotonic version so stale settings responses never overwrite newer edits.
+  let settingsWriteSeq = 0;
+  // Same for name-history appends (each returns the full merged list).
+  let nameHistoryChain: Promise<void> = Promise.resolve();
+
+  const mergeHistoryLists = (primary: string[], secondary: string[]): string[] => {
+    const merged = [...primary];
+    for (const raw of secondary) {
+      const clean = raw.trim();
+      if (!clean || merged.includes(clean)) continue;
+      merged.push(clean);
+    }
+    return merged.slice(-NAME_HISTORY_LIMIT);
+  };
+
+  const recordNamingName = (rawName: string) => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    set((s) => ({ nameHistory: mergeNameHistory(s.nameHistory, clean) }));
+    get()._save();
+    if (!isTauriDesktop()) return;
+    nameHistoryChain = nameHistoryChain.then(async () => {
+      try {
+        const response = await desktopCommands.kaelovunAddNameHistory(clean);
+        const names = parseNameHistoryEvent(response);
+        if (names) {
+          set((s) => ({ nameHistory: mergeHistoryLists(names, s.nameHistory) }));
+          get()._save();
+        }
+      } catch (err) {
+        console.warn("[Evoury Kaelovun] name history save failed:", err);
+      }
+    });
+  };
+
   const pushEvent = (ev: KaelovunEvent) => {
+    const report = ev.event === "report" ? toKaelovunReport(ev) : null;
     set((s) => ({
       kaelovunLog: [ev, ...s.kaelovunLog].slice(0, 120),
       pipelineState: reducePipelineEvent(s.pipelineState, ev),
+      ...(report ? { archiveReports: appendArchiveReport(s.archiveReports, report) } : {}),
+      ...(ev.event === "queue_paused" ? { queuePaused: true } : {}),
+      ...(ev.event === "queue_resumed" ? { queuePaused: false } : {}),
+      ...(s._convertCapture ||
+      (s.convertJobId !== null && ev.jobId === s.convertJobId)
+        ? { convertEvents: [...s.convertEvents, ev] }
+        : {}),
     }));
+  };
+
+  const ensureJobSummary = (
+    jobId: string,
+    fallback: NonNullable<KaelovunEvent["summary"]>,
+  ) => {
+    const hasSummary = get().kaelovunLog.some(
+      (ev) => ev.jobId === jobId && ev.event === "summary",
+    );
+    if (!hasSummary) {
+      pushEvent({
+        event: "summary",
+        jobId,
+        timestamp: new Date().toISOString(),
+        summary: fallback,
+      });
+    }
   };
 
   return {
@@ -601,8 +821,16 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
     themeId: initialThemeId,
     language: initialLanguage,
     customThemes: initialCustomThemes,
-    archivePrefs: { ...DEFAULT_ARCHIVE_PREFS, ...(persisted.archivePrefs ?? {}) },
-    inbox: persisted.inbox ?? SEED_INBOX,
+    archivePrefs: {
+      ...DEFAULT_ARCHIVE_PREFS,
+      ...(persisted.archivePrefs ?? {}),
+      convertDefaults: {
+        ...DEFAULT_ARCHIVE_PREFS.convertDefaults,
+        ...(persisted.archivePrefs?.convertDefaults ?? {}),
+      },
+    },
+    nameHistory: persisted.nameHistory ?? [],
+    inbox: normalizeInbox(persisted.inbox ?? SEED_INBOX, isTauriDesktop()),
     stackVersions: persisted.stackVersions ?? true,
     stackLabels: persisted.stackLabels ?? {},
     dismissedStackSuggestions: persisted.dismissedStackSuggestions ?? [],
@@ -655,10 +883,26 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
     kaelovunLog: [],
     namingPrompt: null,
     engineHealth: null,
+    queuePaused: false,
+    archiveReports: [],
+    convertDialogOpen: false,
+    convertRunning: false,
+    convertJobId: null,
+    convertEvents: [],
+    convertError: null,
+    convertCancelled: false,
+    resumeRunning: false,
     runtimeMode: isTauriDesktop() ? "tauri" : "web",
     sqliteHydrated: false,
     _namingResolver: null,
     _cancelFlag: false,
+    _cancelReason: null,
+    _kaelovunBusy: false,
+    _kaelovunDraining: false,
+    _autoNameRemaining: false,
+    _activeInboxId: null,
+    _activeKaelovunJobId: null,
+    _convertCapture: false,
 
     hydrateFromDesktop: async () => {
       if (!isTauriDesktop() || get().sqliteHydrated || _desktopHydrating) return;
@@ -674,8 +918,10 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           rustTasks,
           rustSearches,
           rustStartup,
+          kaelovunSettings,
+          kaelovunHistory,
         ] = await Promise.all([
-          desktopCommands.listAssetsPaginated("", 1, 5000, true),
+          desktopCommands.listAssetsPaginated("", 1, HYDRATE_FIRST_PAGE, true),
           desktopCommands.listLibraryRoots(),
           desktopCommands.listCollections(),
           desktopCommands.listProjects(),
@@ -683,9 +929,23 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           desktopCommands.listTasks(),
           desktopCommands.listSavedSearches(),
           desktopCommands.getStartupSettings(),
+          desktopCommands.kaelovunGetSettings().catch(() => null),
+          desktopCommands.kaelovunGetNameHistory().catch(() => null),
         ]);
 
         set({ startupSettings: normalizeStartupSettings(rustStartup) });
+
+        if (kaelovunSettings) {
+          set((s) => ({
+            archivePrefs: mapKaelovunSettingsToPrefs(s.archivePrefs, kaelovunSettings),
+          }));
+          get()._save();
+        }
+        const historyNames = parseNameHistoryEvent(kaelovunHistory);
+        if (historyNames) {
+          set((s) => ({ nameHistory: mergeHistoryLists(historyNames, s.nameHistory) }));
+          get()._save();
+        }
 
         if (pageRes.totalItems === 0) {
           // First desktop launch: migrate the clean localStorage workspace into SQLite once.
@@ -705,6 +965,7 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           if (migratedRoots.length > 0) {
             set({ roots: migratedRoots.map(fromRustRoot) });
           }
+          set({ runtimeMode: "tauri", sqliteHydrated: true });
         } else {
           const mappedAssets = pageRes.items.map(fromRustAsset);
           const mappedRoots = rustRoots.map(fromRustRoot);
@@ -717,6 +978,7 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           const validActive = mappedAssets.some((a) => a.id === currentActive)
             ? currentActive
             : (mappedAssets[0]?.id ?? null);
+          // Paint the first page immediately; remaining pages stream in below.
           set({
             assets: mappedAssets,
             roots: mappedRoots.length > 0 ? mappedRoots : get().roots,
@@ -727,7 +989,27 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
             savedSearches: mappedSearches,
             activeAssetId: validActive,
             selectedAssetIds: validActive ? [validActive] : [],
+            runtimeMode: "tauri",
+            sqliteHydrated: true,
           });
+
+          if (pageRes.totalItems > mappedAssets.length) {
+            const token = ++_assetReloadToken;
+            const firstPage = {
+              items: pageRes.items as unknown[],
+              totalItems: pageRes.totalItems,
+            };
+            void loadDesktopAssetWindow(firstPage)
+              .then((allAssets) => {
+                if (_assetReloadToken !== token) return;
+                if (allAssets.length > mappedAssets.length) {
+                  set({ assets: allAssets });
+                }
+              })
+              .catch((err) => {
+                console.warn("[Evoury desktop] Background asset load stopped:", err);
+              });
+          }
         }
 
         if (!_desktopUnlisten) {
@@ -737,10 +1019,46 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
               const eventType = typeof p.event === "string" ? p.event : "stage";
               const timestamp = typeof p.timestamp === "string" ? p.timestamp : new Date().toISOString();
               const jobId = typeof p.jobId === "string" ? p.jobId : evt.job_id;
+              if (jobId && get()._activeKaelovunJobId !== jobId) {
+                set({ _activeKaelovunJobId: jobId });
+              }
               if (eventType === "awaiting_name") {
                 const sourceFile = typeof p.sourceFile === "string" ? p.sourceFile : "archive";
                 const defaultName = typeof p.defaultName === "string" ? p.defaultName : sourceFile;
-                set({
+                const activeInboxId = get()._activeInboxId;
+                if (get()._autoNameRemaining) {
+                  // The user asked to use default names for the rest of this
+                  // batch, so answer this pause immediately without a modal.
+                  pushEvent({
+                    ...(p as Partial<KaelovunEvent>),
+                    event: eventType as KaelovunEvent["event"],
+                    jobId,
+                    timestamp,
+                  } as KaelovunEvent);
+                  set((st) => ({
+                    inbox: activeInboxId
+                      ? st.inbox.map((i) =>
+                          i.id === activeInboxId ? { ...i, status: "processing" } : i,
+                        )
+                      : st.inbox,
+                  }));
+                  if (activeInboxId) get()._save();
+                  recordNamingName(sanitizeNamingValue(defaultName));
+                  void desktopCommands
+                    .sendPluginNamingReply({
+                      action: "name",
+                      jobId,
+                      value: defaultName,
+                    })
+                    .catch((err) => {
+                      const msg = err instanceof Error ? err.message : String(err);
+                      set({ _autoNameRemaining: false, _kaelovunDraining: false });
+                      get().cancelKaelovunJob();
+                      get().showToast(msg, "error");
+                    });
+                  return;
+                }
+                set((st) => ({
                   namingPrompt: {
                     jobId,
                     sourceFile,
@@ -757,7 +1075,13 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
                       : [],
                     targetFormat: get().archivePrefs.format,
                   },
-                });
+                  inbox: activeInboxId
+                    ? st.inbox.map((i) =>
+                        i.id === activeInboxId ? { ...i, status: "awaiting_name" } : i,
+                      )
+                    : st.inbox,
+                }));
+                if (activeInboxId) get()._save();
               }
               pushEvent({
                 ...(p as Partial<KaelovunEvent>),
@@ -797,7 +1121,6 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           }
         }
 
-        set({ runtimeMode: "tauri", sqliteHydrated: true });
       } catch (err) {
         console.warn("[Evoury desktop] Hydration failed, continuing with local fallback:", err);
       } finally {
@@ -821,8 +1144,14 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
 
     _save: () => {
       const s = get();
+      // Once SQLite is the live source on desktop, keep only a small first-page
+      // cache in localStorage so saving stays fast at any library size.
+      const cacheAssets =
+        isTauriDesktop() && s.sqliteHydrated
+          ? s.assets.slice(0, LOCAL_ASSET_CACHE_LIMIT)
+          : s.assets;
       persistState({
-        assets: s.assets,
+        assets: cacheAssets,
         roots: s.roots,
         collections: s.collections,
         projects: s.projects,
@@ -840,6 +1169,7 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
         language: s.language,
         customThemes: s.customThemes,
         archivePrefs: s.archivePrefs,
+        nameHistory: s.nameHistory,
         inbox: s.inbox,
         stackVersions: s.stackVersions,
         stackLabels: s.stackLabels,
@@ -1016,6 +1346,47 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
     closeViewer: () => set({ viewerAssetId: null, viewerTab: null }),
     openCompare: (aId, bId) => set({ compareIds: [aId, bId] }),
     closeCompare: () => set({ compareIds: null }),
+    openArchive: async (assetId) => {
+      const asset = get().assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      const t = getStrings(get().language);
+      if (!isTauriDesktop()) {
+        get().showToast(t.toastOpenArchiveDesktopOnly, "warning");
+        return;
+      }
+      try {
+        await desktopCommands.openArchive(asset.archivePath);
+      } catch (err) {
+        get().showToast(`${t.toastOpenArchiveFailed}: ${errorMessage(err)}`, "error");
+      }
+    },
+    openStackArchives: async (assetId) => {
+      const state = get();
+      const asset = state.assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      const t = getStrings(state.language);
+      const stackMembers = asset.stackKey
+        ? sortStackMembers(
+            state.assets.filter((a) => !a.trashed && a.stackKey === asset.stackKey),
+          )
+        : [];
+      const members = stackMembers.length > 0 ? stackMembers : [asset];
+      if (!isTauriDesktop()) {
+        state.showToast(t.toastOpenArchiveDesktopOnly, "warning");
+        return;
+      }
+      const failures: string[] = [];
+      for (const member of members) {
+        try {
+          await desktopCommands.openArchive(member.archivePath);
+        } catch (err) {
+          failures.push(`${member.name}: ${errorMessage(err)}`);
+        }
+      }
+      if (failures.length > 0) {
+        get().showToast(`${t.toastOpenArchiveFailed}: ${failures[0]}`, "error");
+      }
+    },
 
     updateAsset: (id, patch, label = "Update asset") => {
       const prev = snapshotAssets(get().assets);
@@ -1649,11 +2020,15 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       }
       try {
         const result = await desktopCommands.scanLibraryRoot(id);
-        const [pageRes, rustRoots] = await Promise.all([
-          desktopCommands.listAssetsPaginated("", 1, 5000, true),
+        const token = ++_assetReloadToken;
+        const [mappedAssets, rustRoots] = await Promise.all([
+          loadDesktopAssetWindow(),
           desktopCommands.listLibraryRoots(),
         ]);
-        const mappedAssets = pageRes.items.map(fromRustAsset);
+        if (_assetReloadToken !== token) {
+          get()._save();
+          return result;
+        }
         const mappedRoots = rustRoots.map(fromRustRoot);
         set((s) => {
           const assetIds = new Set(mappedAssets.map((a) => a.id));
@@ -1826,8 +2201,61 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
     },
 
     updateArchivePrefs: (patch) => {
-      set((s) => ({ archivePrefs: { ...s.archivePrefs, ...patch } }));
+      const base = get().archivePrefs;
+      const clean = sanitizeArchivePrefsPatch(patch, base);
+      if (Object.keys(clean).length === 0) return;
+      set((s) => ({ archivePrefs: { ...s.archivePrefs, ...clean } }));
       get()._save();
+      if (!isTauriDesktop()) return;
+      const values = prefsToKaelovunSettings(get().archivePrefs);
+      const seq = ++settingsWriteSeq;
+      settingsWriteChain = settingsWriteChain.then(async () => {
+        try {
+          const response = await desktopCommands.kaelovunApplySettings(values, false);
+          if (seq !== settingsWriteSeq) return;
+          set((s) => ({
+            archivePrefs: mapKaelovunSettingsToPrefs(s.archivePrefs, response),
+          }));
+          get()._save();
+        } catch (err) {
+          console.warn("[Evoury Kaelovun] settings save failed:", err);
+          if (seq === settingsWriteSeq) {
+            get().showToast(errorMessage(err), "error");
+          }
+        }
+      });
+    },
+
+    resetArchivePrefs: async () => {
+      const defaults: UnifiedArchivePrefs = {
+        ...DEFAULT_ARCHIVE_PREFS,
+        convertDefaults: { ...DEFAULT_ARCHIVE_PREFS.convertDefaults },
+      };
+      set({ archivePrefs: defaults });
+      get()._save();
+      const t = getStrings(get().language);
+      if (!isTauriDesktop()) {
+        get().showToast(t.toastSettingsReset, "info");
+        return;
+      }
+      let error: string | null = null;
+      const seq = ++settingsWriteSeq;
+      settingsWriteChain = settingsWriteChain.then(async () => {
+        try {
+          const response = await desktopCommands.kaelovunApplySettings({}, true);
+          if (seq !== settingsWriteSeq) return;
+          set((s) => ({
+            archivePrefs: mapKaelovunSettingsToPrefs(s.archivePrefs, response),
+          }));
+          get()._save();
+        } catch (err) {
+          error = errorMessage(err);
+          console.warn("[Evoury Kaelovun] settings reset failed:", err);
+        }
+      });
+      await settingsWriteChain;
+      if (error) get().showToast(error, "error");
+      else get().showToast(t.toastSettingsReset, "info");
     },
 
     updateStartupSettings: async (patch) => {
@@ -1849,15 +2277,17 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       }
     },
 
-    addInboxFile: (fileName, size, path) => {
-      const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
-      const detectedType: InboxItem["detectedType"] = ["psd", "ai", "eps", "indd", "afphoto", "afdesign", "afpub"].includes(ext)
-        ? "design"
-        : ["zip", "rar", "7z", "tar"].includes(ext)
-          ? "archive"
-          : ["png", "jpg", "jpeg", "avif", "webp"].includes(ext)
-            ? "image"
-            : "unknown";
+    addInboxFile: (fileName, size, path, isDir) => {
+      const ext = isDir ? "" : (fileName.split(".").pop()?.toLowerCase() ?? "");
+      const detectedType: InboxItem["detectedType"] = isDir
+        ? "folder"
+        : ["psd", "psb", "ai", "eps", "indd", "indt", "afphoto", "afdesign", "afpub"].includes(ext)
+          ? "design"
+          : ["zip", "rar", "7z", "tar", "gz", "tgz", "tar.gz"].includes(ext)
+            ? "archive"
+            : ["png", "jpg", "jpeg", "avif", "webp"].includes(ext)
+              ? "image"
+              : "unknown";
       const item: InboxItem = {
         id: `inbox-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         fileName,
@@ -1868,10 +2298,13 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
         addedAt: new Date().toISOString(),
         status: "queued",
       };
-      set((s) => ({ inbox: [item, ...s.inbox] }));
+      const before = get().inbox;
+      const next = upsertInboxItem(before, item);
+      if (next === before) return;
+      set({ inbox: next });
       get()._save();
       if (get().archivePrefs.autoWatchInbox) {
-        void get().runKaelovunIngest(item.id);
+        void get().runKaelovunIngest();
       }
     },
 
@@ -1948,7 +2381,7 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       pushEvent({ event: "start", jobId, timestamp: new Date().toISOString(), stage: "Dry-run plan (--plan)" });
       if (isTauriDesktop()) {
         try {
-          await desktopCommands.runPluginJob({
+          const result = await desktopCommands.runPluginJob({
             pluginId: "kaelovun",
             mode: "plan",
             inputs: targets.map((a) => a.archivePath),
@@ -1959,11 +2392,28 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
               writeSidecar: prefs.writeSidecar,
             },
           });
+          ensureJobSummary(
+            result.jobId,
+            result.summary ?? {
+              processed: result.success ? targets.length : 0,
+              failed: result.success ? 0 : 1,
+              warnings: result.warningCount,
+              savedBytes: 0,
+              durationSec: 0,
+            },
+          );
+          if (!result.success) {
+            const msg = result.error ?? `${getStrings(get().language).toastDryRunReady}: failed`;
+            pushEvent({ event: "error", jobId: result.jobId, timestamp: new Date().toISOString(), message: msg });
+            get().showToast(msg, "error");
+            return;
+          }
           get().showToast(`${getStrings(get().language).toastDryRunReady} (${targets.length})`, "info");
           return;
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+          ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
           get().showToast(msg, "error");
           return;
         }
@@ -1998,9 +2448,11 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       if (isTauriDesktop()) {
         try {
           const verifiedCount = await desktopCommands.runIntegritySweep(targets.map((a) => a.id));
-          const refreshed = await desktopCommands.listAssetsPaginated("", 1, 5000, true);
-          const mapped = refreshed.items.map(fromRustAsset);
-          set({ assets: mapped });
+          const token = ++_assetReloadToken;
+          const mapped = await loadDesktopAssetWindow();
+          if (_assetReloadToken === token) {
+            set({ assets: mapped });
+          }
           pushEvent({
             event: "summary",
             jobId,
@@ -2073,39 +2525,113 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       if (!asset) return;
       const jobId = `convert-${Date.now()}`;
       const chosen: ArchiveFormat = target === "smallest" ? "7z" : target;
+      const t = getStrings(get().language);
       pushEvent({ event: "start", jobId, timestamp: new Date().toISOString(), stage: `Convert ${asset.name} -> ${target}` });
       if (isTauriDesktop()) {
         try {
           const convertPrefs = get().archivePrefs;
-          await desktopCommands.runPluginJob({
+          const defaults = convertPrefs.convertDefaults;
+          const options: ConvertRunOptions = {
+            inputs: [asset.archivePath],
+            target,
+            level: convertPrefs.level,
+            verify: defaults.paranoid ? "paranoid" : convertPrefs.verify,
+            writeSidecar: convertPrefs.writeSidecar,
+            original: convertPrefs.keepOriginalOnConvert ? "keep" : convertPrefs.afterConvert,
+            onlyIfSmaller: defaults.onlyIfSmaller,
+            recursive: defaults.recursive,
+            password: "",
+            dryRun: false,
+            outputDir: defaults.outputDir,
+            noCleanup: convertPrefs.noCleanup,
+          };
+          const result = await desktopCommands.runPluginJob({
             pluginId: "kaelovun",
             mode: "convert",
             inputs: [asset.archivePath],
-            options: {
-              format: chosen,
-              level: convertPrefs.level,
-              verify: convertPrefs.verify,
-              writeSidecar: convertPrefs.writeSidecar,
-            },
+            options: buildKaelovunConvertJobOptions(options),
           });
-          const newPath = asset.archivePath.replace(/\.(7z|rar|zip|tar\.gz|tgz)$/i, `.${chosen}`);
+          if (result.cancelled) {
+            pushEvent({
+              event: "cancelled",
+              jobId: result.jobId,
+              timestamp: new Date().toISOString(),
+              message: "Conversion cancelled.",
+            });
+            get().showToast(t.toastCancellingJob, "warning");
+            return;
+          }
+          ensureJobSummary(
+            result.jobId,
+            result.summary ?? {
+              processed: result.success ? 1 : 0,
+              failed: result.success ? 0 : 1,
+              warnings: result.warningCount,
+              savedBytes: 0,
+              durationSec: 0,
+            },
+          );
+          if (!result.success) {
+            const msg = result.error ?? `Conversion to ${target} failed`;
+            const hasError = get().kaelovunLog.some(
+              (ev) => ev.jobId === result.jobId && ev.event === "error",
+            );
+            if (!hasError) {
+              pushEvent({ event: "error", jobId: result.jobId, timestamp: new Date().toISOString(), message: msg });
+            }
+            get().showToast(msg, "error");
+            return;
+          }
+          // Streamed report/verify events can arrive just after the command
+          // resolves; give the listener a moment so "smallest" resolves to the
+          // format that actually won.
+          await delay(140);
+          const convertedEvent = get().kaelovunLog.find(
+            (ev) =>
+              ev.jobId === result.jobId &&
+              (ev.event === "verify_result" || ev.event === "report") &&
+              typeof ev.output === "string" &&
+              ev.output.length > 0,
+          );
+          const report = get().archiveReports.find(
+            (r) => r.jobId === result.jobId && typeof r.archive === "string" && r.archive.length > 0,
+          );
+          const newPath =
+            convertedEvent?.output ??
+            report?.archive ??
+            asset.archivePath.replace(/\.(7z|rar|zip|tar\.gz|tgz)$/i, `.${chosen}`);
+          const actualFormat: ArchiveFormat = /\.rar$/i.test(newPath)
+            ? "rar"
+            : /\.zip$/i.test(newPath)
+              ? "zip"
+              : /\.(tar\.gz|tgz|tar)$/i.test(newPath)
+                ? "tar"
+                : "7z";
+          const outBytes =
+            typeof convertedEvent?.archiveBytes === "number" && convertedEvent.archiveBytes > 0
+              ? convertedEvent.archiveBytes
+              : report && report.archiveBytes > 0
+                ? report.archiveBytes
+                : asset.fileSize;
           get().updateAsset(
             assetId,
             {
-              archiveFormat: chosen,
+              archiveFormat: actualFormat,
               archivePath: newPath,
+              fileSize: outBytes,
               hasSidecar: get().archivePrefs.writeSidecar || asset.hasSidecar,
               integrity: "verified",
               lastVerifiedAt: new Date().toISOString(),
               modifiedAt: new Date().toISOString(),
             },
-            `Convert to ${chosen}`,
+            `Convert to ${actualFormat}`,
           );
-          get().showToast(`${getStrings(get().language).toastConverted}: "${asset.name}" (.${chosen})`, "success");
+          get().showToast(`${t.toastConverted}: "${asset.name}" (.${actualFormat})`, "success");
           return;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = errorMessage(err);
           pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+          ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
           get().showToast(msg, "error");
           return;
         }
@@ -2150,6 +2676,309 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       get().showToast(`${getStrings(get().language).toastConverted}: "${asset.name}" (.${chosen})`, "success");
     },
 
+    runKaelovunConvert: async (options) => {
+      const t = getStrings(get().language);
+      const jobId = `convert-${Date.now()}`;
+      set({
+        convertRunning: true,
+        convertError: null,
+        convertCancelled: false,
+        convertJobId: null,
+        convertEvents: [],
+        _convertCapture: true,
+      });
+      pushEvent({
+        event: "start",
+        jobId,
+        timestamp: new Date().toISOString(),
+        stage: options.dryRun
+          ? `Preview convert (${options.inputs.length})`
+          : `Convert ${options.inputs.length} item(s) -> ${options.target}`,
+      });
+      try {
+        if (isTauriDesktop()) {
+          const result = await desktopCommands.runPluginJob({
+            pluginId: "kaelovun",
+            mode: "convert",
+            inputs: options.inputs,
+            options: buildKaelovunConvertJobOptions(options),
+          });
+          // Let streamed NDJSON events reach the listener before freezing the
+          // dialog results, then keep only this job's events.
+          await delay(140);
+          const freezeEvents = (extra: Partial<EvouryState> = {}) => {
+            set((s) => ({
+              ...extra,
+              convertEvents: s.convertEvents.filter((ev) => ev.jobId === result.jobId),
+              convertJobId: result.jobId,
+              convertRunning: false,
+              _convertCapture: false,
+            }));
+          };
+          if (result.cancelled) {
+            pushEvent({
+              event: "cancelled",
+              jobId: result.jobId,
+              timestamp: new Date().toISOString(),
+              message: options.dryRun ? "Preview cancelled." : "Conversion cancelled.",
+            });
+            freezeEvents({ convertCancelled: true });
+            get().showToast(t.toastCancellingJob, "warning");
+            return { ok: false, cancelled: true, jobId: result.jobId };
+          }
+          ensureJobSummary(
+            result.jobId,
+            result.summary ?? {
+              processed: result.success ? options.inputs.length : 0,
+              failed: result.success ? 0 : Math.max(1, options.inputs.length),
+              warnings: result.warningCount,
+              savedBytes: 0,
+              durationSec: 0,
+            },
+          );
+          if (!result.success) {
+            const msg = result.error ?? `${options.dryRun ? "Preview" : "Conversion"} failed`;
+            const hasError = get().kaelovunLog.some(
+              (ev) => ev.jobId === result.jobId && ev.event === "error",
+            );
+            if (!hasError) {
+              pushEvent({ event: "error", jobId: result.jobId, timestamp: new Date().toISOString(), message: msg });
+            }
+            freezeEvents({ convertError: msg });
+            get().showToast(msg, "error");
+            return { ok: false, cancelled: false, jobId: result.jobId, error: msg };
+          }
+          freezeEvents();
+          const processed = result.summary?.processed ?? options.inputs.length;
+          get().showToast(
+            options.dryRun
+              ? `${t.toastConvertPreviewDone}: ${processed}`
+              : `${t.toastConverted}: ${processed}`,
+            "success",
+          );
+          return { ok: true, cancelled: false, jobId: result.jobId };
+        }
+        await delay(240);
+        const outDir = options.outputDir.trim().replace(/[\\/]+$/, "");
+        for (const input of options.inputs) {
+          const base = input.split(/[\\/]/).pop() ?? input;
+          const stem = base.replace(/\.[^.]+$/, "");
+          const ext = options.target === "smallest" ? "7z" : options.target;
+          const outPath = outDir
+            ? `${outDir}/${stem}.${ext}`
+            : input.replace(/\.[^\\/]+$/, `.${ext}`);
+          if (options.dryRun) {
+            pushEvent({
+              event: "plan_item",
+              jobId,
+              timestamp: new Date().toISOString(),
+              assetName: stem,
+              targetFormat: ext,
+              message: `${base} -> ${outPath}`,
+            });
+          } else {
+            pushEvent({
+              event: "verify_result",
+              jobId,
+              timestamp: new Date().toISOString(),
+              assetName: stem,
+              ok: true,
+              targetFormat: ext,
+              format: ext as ArchiveFormat,
+              output: outPath,
+              status: "ok",
+              detail: `Converted to .${ext}`,
+              message: `Converted to .${ext}`,
+            });
+            pushEvent({
+              event: "report",
+              jobId,
+              timestamp: new Date().toISOString(),
+              assetName: stem,
+              name: stem,
+              source: input,
+              archive: outPath,
+              format: ext as ArchiveFormat,
+              targetFormat: ext,
+              status: "ok",
+              detail: `Converted to .${ext}`,
+              ok: true,
+            } as unknown as KaelovunEvent);
+          }
+        }
+        pushEvent({
+          event: "summary",
+          jobId,
+          timestamp: new Date().toISOString(),
+          summary: { processed: options.inputs.length, failed: 0, warnings: 0, savedBytes: 0, durationSec: 0.2 },
+        });
+        set({ convertJobId: jobId, convertRunning: false, _convertCapture: false });
+        get().showToast(
+          options.dryRun
+            ? `${t.toastConvertPreviewDone}: ${options.inputs.length}`
+            : `${t.toastConverted}: ${options.inputs.length}`,
+          "success",
+        );
+        return { ok: true, cancelled: false, jobId };
+      } catch (err) {
+        const msg = errorMessage(err);
+        pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+        ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
+        set({ convertError: msg, convertJobId: jobId, convertRunning: false, _convertCapture: false });
+        get().showToast(msg, "error");
+        return { ok: false, cancelled: false, jobId, error: msg };
+      }
+    },
+
+    setConvertDialogOpen: (open) => {
+      set((s) => ({
+        convertDialogOpen: open,
+        ...(open
+          ? {
+              convertError: null,
+              convertCancelled: false,
+              convertEvents: [],
+              convertJobId: null,
+              _convertCapture: false,
+            }
+          : {}),
+      }));
+    },
+
+    resumeFailedKaelovun: async () => {
+      if (get().resumeRunning) return;
+      const t = getStrings(get().language);
+      const jobId = `resume-${Date.now()}`;
+      set({ resumeRunning: true, _cancelFlag: false });
+      pushEvent({
+        event: "start",
+        jobId,
+        timestamp: new Date().toISOString(),
+        stage: "Resume failed (--resume-failed)",
+      });
+      if (isTauriDesktop()) {
+        try {
+          const prefs = get().archivePrefs;
+          const result = await desktopCommands.runPluginJob({
+            pluginId: "kaelovun",
+            mode: "process",
+            inputs: [],
+            options: { ...buildKaelovunIngestOptions(prefs), resumeFailed: true },
+          });
+          if (result.cancelled) {
+            pushEvent({
+              event: "cancelled",
+              jobId: result.jobId,
+              timestamp: new Date().toISOString(),
+              message: "Resume failed cancelled.",
+            });
+            get().showToast(t.toastCancellingJob, "warning");
+            return;
+          }
+          ensureJobSummary(
+            result.jobId,
+            result.summary ?? {
+              processed: result.success ? 1 : 0,
+              failed: result.success ? 0 : 1,
+              warnings: result.warningCount,
+              savedBytes: 0,
+              durationSec: 0,
+            },
+          );
+          const warnings = get().kaelovunLog
+            .filter(
+              (ev) =>
+                ev.jobId === result.jobId &&
+                ev.event === "warning" &&
+                typeof ev.message === "string",
+            )
+            .map((ev) => ev.message as string);
+          if (!result.success) {
+            const msg = result.error ?? warnings[0] ?? "Resume failed job failed.";
+            const hasError = get().kaelovunLog.some(
+              (ev) => ev.jobId === result.jobId && ev.event === "error",
+            );
+            if (!hasError) {
+              pushEvent({ event: "error", jobId: result.jobId, timestamp: new Date().toISOString(), message: msg });
+            }
+            get().showToast(msg, "error");
+            return;
+          }
+          const noIncomplete = warnings.find((w) => /no incomplete jobs/i.test(w));
+          if (noIncomplete) {
+            get().showToast(noIncomplete, "info");
+            return;
+          }
+          get().showToast(t.toastResumeDone, "success");
+          return;
+        } catch (err) {
+          const msg = errorMessage(err);
+          pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+          ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
+          get().showToast(msg, "error");
+          return;
+        } finally {
+          set({ resumeRunning: false });
+        }
+      }
+      await delay(220);
+      pushEvent({ event: "warning", jobId, timestamp: new Date().toISOString(), message: t.kaelovunResumeNone });
+      pushEvent({
+        event: "summary",
+        jobId,
+        timestamp: new Date().toISOString(),
+        summary: { processed: 0, failed: 0, warnings: 1, savedBytes: 0, durationSec: 0.1 },
+      });
+      set({ resumeRunning: false });
+      get().showToast(t.kaelovunResumeNone, "info");
+    },
+
+    pauseKaelovunJob: async () => {
+      set({ queuePaused: true });
+      if (isTauriDesktop() && _kaelovunSessionOpen) {
+        try {
+          await desktopCommands.pauseKaelovunSession();
+        } catch (err) {
+          console.warn("[Evoury Kaelovun] pause failed:", err);
+        }
+      }
+    },
+
+    resumeKaelovunJob: async () => {
+      set({ queuePaused: false });
+      if (isTauriDesktop() && _kaelovunSessionOpen) {
+        try {
+          await desktopCommands.resumeKaelovunSession();
+        } catch (err) {
+          console.warn("[Evoury Kaelovun] resume failed:", err);
+        }
+      }
+      const st = get();
+      if (!st._kaelovunBusy && st._kaelovunDraining && st.inbox.some((i) => i.status === "queued")) {
+        void st.runKaelovunIngest();
+      }
+    },
+
+    revealPathInFileManager: async (filePath) => {
+      if (!filePath || !isTauriDesktop()) return;
+      try {
+        await desktopCommands.revealPathInFileManager(filePath);
+      } catch (err) {
+        get().showToast(errorMessage(err), "error");
+      }
+    },
+
+    revealLastArchive: async () => {
+      const target = get().archiveReports.find((r) => typeof r.archive === "string" && r.archive.length > 0);
+      if (!target?.archive) {
+        get().showToast(getStrings(get().language).kaelovunRevealNone, "info");
+        return;
+      }
+      await get().revealPathInFileManager(target.archive);
+    },
+
+    clearArchiveReports: () => set({ archiveReports: [] }),
+
     regeneratePreview: async (assetId) => {
       const asset = get().assets.find((a) => a.id === assetId);
       if (!asset) return;
@@ -2175,12 +3004,20 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
     },
 
     runKaelovunIngest: async (inboxItemId) => {
-      set({ _cancelFlag: false });
-      const s = get();
+      const stateBefore = get();
+      if (!inboxItemId && stateBefore.queuePaused) return;
+      if (stateBefore._kaelovunBusy) {
+        // A no-argument call means "process all"; remember that so the queue
+        // keeps draining after the active item finishes.
+        if (!inboxItemId) set({ _kaelovunDraining: true });
+        return;
+      }
+      const s = stateBefore;
       const target = inboxItemId
         ? s.inbox.find((i) => i.id === inboxItemId)
         : s.inbox.find((i) => i.status === "queued");
       if (!target) {
+        if (!inboxItemId) set({ _kaelovunDraining: false });
         get().showToast(getStrings(get().language).toastNoInboxItems, "warning");
         return;
       }
@@ -2188,60 +3025,200 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       const prefs = s.archivePrefs;
       const stemDefault = target.fileName.replace(/\.[^.]+$/, "").replace(/_/g, " ");
       const previewUrl = "";
+      // "Use defaults for remaining" stays active across auto-drained rows,
+      // and is cleared when a fresh batch starts or the queue ends.
+      const keepAutoName = s._kaelovunDraining && s._autoNameRemaining;
 
       set((st) => ({
-        inbox: st.inbox.map((i) => (i.id === target.id ? { ...i, status: "processing" } : i)),
+        inbox: st.inbox.map((i) =>
+          i.id === target.id
+            ? { ...i, status: "processing", error: undefined, result: undefined }
+            : i,
+        ),
+        _cancelFlag: false,
+        _cancelReason: null,
+        _kaelovunBusy: true,
+        _kaelovunDraining: inboxItemId ? false : true,
+        _autoNameRemaining: keepAutoName,
+        _activeInboxId: target.id,
       }));
+      get()._save();
 
       pushEvent({ event: "start", jobId, timestamp: new Date().toISOString(), stage: "Discover & Classify", sourceFile: target.fileName });
-      if (isTauriDesktop()) {
-        // Rust validation requires an absolute existing path. Watcher events already
-        // carry it; picker-added items fall back to the first library's `_Inbox`.
+      try {
+        if (isTauriDesktop()) {
+        // Rust validation requires an absolute existing path. Desktop picker/drop
+        // items carry real absolute paths; watcher events already include one.
         let ingestPath = target.path;
         if (!ingestPath && /[\\/]/.test(target.fileName)) ingestPath = target.fileName;
         if (!ingestPath) {
-          const root = s.roots.find((r) => r.online && r.path) ?? s.roots.find((r) => r.path);
-          if (root?.path) {
-            const sep = root.path.includes("\\") ? "\\" : "/";
-            ingestPath = `${root.path.replace(/[\\/]+$/, "")}${sep}_Inbox${sep}${target.fileName}`;
-          }
-        }
-        if (!ingestPath) {
           const msg = getStrings(get().language).toastInboxPathMissing;
           set((st) => ({
-            inbox: st.inbox.map((i) => (i.id === target.id ? { ...i, status: "queued" } : i)),
+            inbox: st.inbox.map((i) =>
+              i.id === target.id ? { ...i, status: "failed", error: msg } : i,
+            ),
           }));
+          get()._save();
           pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+          ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
           get().showToast(msg, "error");
           return;
         }
+        // If the source sits inside a library root's `_Inbox`, publish the
+        // finished archive next to it in the root so the scanner catalogs it.
+        let outputDir: string | undefined;
+        for (const root of s.roots) {
+          if (!root.path) continue;
+          const rootPrefix = normalizeRootPath(root.path) + "/_inbox/";
+          if (normalizeRootPath(ingestPath).startsWith(rootPrefix)) {
+            outputDir = root.path;
+            break;
+          }
+        }
         try {
-          await desktopCommands.runPluginJob({
+          const result = await runDesktopKaelovunSessionJob({
             pluginId: "kaelovun",
             mode: "process",
             inputs: [ingestPath],
-            options: {
-              engine: prefs.engine,
-              format: prefs.format,
-              level: prefs.level,
-              verify: prefs.verify,
-              writeSidecar: prefs.writeSidecar,
-              interactiveName: prefs.interactiveNaming,
-            },
+            options: buildKaelovunIngestOptions(prefs, outputDir),
           });
+          if (result.cancelled) {
+            const skipped = get()._cancelReason === "skip";
+            const t = getStrings(get().language);
+            set((st) => ({
+              inbox: st.inbox.map((i) =>
+                i.id === target.id
+                  ? {
+                      ...i,
+                      status: skipped ? "skipped" : "queued",
+                      error: undefined,
+                      result: skipped ? "Skipped for later" : "Cancelled",
+                    }
+                  : i,
+              ),
+              namingPrompt: null,
+            }));
+            get()._save();
+            pushEvent({
+              event: "cancelled",
+              jobId: result.jobId,
+              timestamp: new Date().toISOString(),
+              message: skipped ? "Skipped for later." : "Ingest cancelled.",
+            });
+            if (skipped) {
+              get().showToast(t.namingSkip, "info");
+            } else {
+              get().showToast(t.toastCancellingJob, "warning");
+            }
+            return;
+          }
+          ensureJobSummary(
+            result.jobId,
+            result.summary ?? {
+              processed: result.success ? 1 : 0,
+              failed: result.success ? 0 : 1,
+              warnings: result.warningCount,
+              savedBytes: 0,
+              durationSec: 0,
+            },
+          );
+          if (!result.success) {
+            const msg = result.error ?? "Kaelovun job failed.";
+            set((st) => ({
+              inbox: st.inbox.map((i) =>
+                i.id === target.id ? { ...i, status: "failed", error: msg } : i,
+              ),
+              namingPrompt: null,
+            }));
+            get()._save();
+            const hasErrorEvent = get().kaelovunLog.some(
+              (ev) => ev.jobId === result.jobId && ev.event === "error",
+            );
+            if (!hasErrorEvent) {
+              pushEvent({
+                event: "error",
+                jobId: result.jobId,
+                timestamp: new Date().toISOString(),
+                message: msg,
+              });
+            }
+            get()._logActivity("Kaelovun ingest failed", `${target.fileName}: ${msg}`, "kaelovun");
+            get().showToast(msg, "error");
+            return;
+          }
+          const warnings = Math.max(
+            result.summary?.warnings ?? 0,
+            result.warningCount ?? 0,
+          );
+          const processed = result.summary?.processed ?? 0;
+          const skipped = result.summary?.skipped ?? 0;
+          const allSkipped = processed === 0 && skipped > 0;
+          const note = result.summary
+            ? `${result.summary.processed} processed` +
+              (skipped > 0 ? `, ${skipped} skipped` : "") +
+              `, ${result.summary.warnings} warning(s)`
+            : "Completed";
           set((st) => ({
-            inbox: st.inbox.map((i) => (i.id === target.id ? { ...i, status: "completed" } : i)),
+            inbox: st.inbox.map((i) =>
+              i.id === target.id
+                ? {
+                    ...i,
+                    status: allSkipped ? "skipped" : "completed",
+                    error: undefined,
+                    result: note,
+                  }
+                : i,
+            ),
             namingPrompt: null,
           }));
-          get().showToast(`${getStrings(get().language).toastIngested}: "${target.fileName}"`, "success");
+          get()._save();
+          const t = getStrings(get().language);
+          if (allSkipped) {
+            get().showToast(`${t.namingSkip}: "${target.fileName}" (${skipped})`, "info");
+          } else if (processed === 0) {
+            get().showToast(`${t.toastIngested}: "${target.fileName}" (0 processed)`, "warning");
+          } else if (warnings > 0) {
+            get().showToast(
+              `${t.toastIngested}: "${target.fileName}" (${warnings} warning(s))`,
+              "warning",
+            );
+          } else {
+            get().showToast(`${t.toastIngested}: "${target.fileName}"`, "success");
+          }
+          get()._logActivity(
+            "Ingested package",
+            `Processed "${target.fileName}" (${processed} package(s), ${skipped} skipped, ${warnings} warning(s)).`,
+            "kaelovun",
+          );
+          // Refresh any library root that owns this source or output.
+          const normIngest = normalizeRootPath(ingestPath);
+          const normOut = outputDir ? normalizeRootPath(outputDir) : "";
+          const rootsToScan = s.roots.filter(
+            (root) =>
+              root.path &&
+              (normIngest.startsWith(normalizeRootPath(root.path) + "/") ||
+                (normOut !== "" && normOut === normalizeRootPath(root.path))),
+          );
+          for (const root of rootsToScan) {
+            try {
+              await get().scanLibraryRoot(root.id);
+            } catch (scanErr) {
+              console.warn("[Evoury Kaelovun] post-ingest rescan failed:", scanErr);
+            }
+          }
           return;
         } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
+          const msg = errorMessage(err);
           set((st) => ({
-            inbox: st.inbox.map((i) => (i.id === target.id ? { ...i, status: "queued" } : i)),
+            inbox: st.inbox.map((i) =>
+              i.id === target.id ? { ...i, status: "failed", error: msg } : i,
+            ),
             namingPrompt: null,
           }));
+          get()._save();
           pushEvent({ event: "error", jobId, timestamp: new Date().toISOString(), message: msg });
+          ensureJobSummary(jobId, { processed: 0, failed: 1, warnings: 0, savedBytes: 0, durationSec: 0 });
+          get()._logActivity("Kaelovun ingest failed", `${target.fileName}: ${msg}`, "kaelovun");
           get().showToast(msg, "error");
           return;
         }
@@ -2287,13 +3264,27 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
         set({ namingPrompt: null, _namingResolver: null });
         if (reply.action === "skip" || reply.action === "cancel") {
           set((st) => ({
-            inbox: st.inbox.map((i) => (i.id === target.id ? { ...i, status: "queued" } : i)),
+            inbox: st.inbox.map((i) =>
+              i.id === target.id ? { ...i, status: "queued", error: undefined } : i,
+            ),
+            namingPrompt: null,
           }));
+          get()._save();
+          if (reply.action === "cancel") {
+            pushEvent({
+              event: "cancelled",
+              jobId,
+              timestamp: new Date().toISOString(),
+              message: "Ingest cancelled.",
+            });
+            get().showToast(getStrings(get().language).toastCancellingJob, "warning");
+            return;
+          }
           pushEvent({
             event: "warning",
             jobId,
             timestamp: new Date().toISOString(),
-            message: reply.action === "cancel" ? "Ingest cancelled." : "Skipped item for later.",
+            message: "Skipped item for later.",
           });
           pushEvent({
             event: "summary",
@@ -2387,14 +3378,59 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       get()._logActivity("Ingested package", `Cataloged "${finalName}.${chosenFormat}" from _Inbox.`, "kaelovun");
       get().showToast(`${getStrings(get().language).toastIngested}: "${finalName}.${chosenFormat}"`, "success");
       get()._save();
+      } finally {
+        const drainRequested = get()._kaelovunDraining;
+        const hasQueuedBefore = get().inbox.some((i) => i.status === "queued");
+        const keepAutoNameBefore = get()._autoNameRemaining;
+        if (isTauriDesktop() && !(drainRequested && hasQueuedBefore)) {
+          // Queue finished (or was cancelled): close apps once and let the
+          // next batch launch a fresh session. New files dropped while the
+          // apps were closing re-arm auto-drain, so re-check afterwards.
+          await closeDesktopKaelovunSession();
+        }
+        const drainAfter = get()._kaelovunDraining;
+        const hasQueuedAfter = get().inbox.some((i) => i.status === "queued");
+        const keepDraining = drainAfter && hasQueuedAfter;
+        const hasNext = keepDraining && !get().queuePaused;
+        set({
+          _kaelovunBusy: false,
+          _kaelovunDraining: keepDraining,
+          _autoNameRemaining: keepDraining ? keepAutoNameBefore : false,
+          _activeInboxId: null,
+          _activeKaelovunJobId: null,
+          _cancelReason: null,
+        });
+        if (hasNext) {
+          // Let the result/event handlers settle before starting the next row.
+          setTimeout(() => {
+            const st = get();
+            if (!st._kaelovunBusy && st._kaelovunDraining && !st.queuePaused) {
+              void st.runKaelovunIngest();
+            }
+          }, 0);
+        }
+      }
     },
 
-    submitNamingReply: (action, value) => {
+    submitNamingReply: async (action, value) => {
       const resolver = get()._namingResolver;
       const prompt = get().namingPrompt;
+      const autoRest = action === "nameRest";
+      const sidecarAction: "name" | "skip" | "cancel" = autoRest ? "name" : action;
+      if (sidecarAction === "name") {
+        const confirmed = sanitizeNamingValue(
+          value ?? prompt?.defaultName ?? "",
+          prompt?.defaultName ?? "Untitled_Asset",
+        );
+        if (confirmed) recordNamingName(confirmed);
+      }
       if (prompt) {
         // Record sanitized stdin payload in log so developers see exact protocol
-        const serialized = serializeNamingReply({ action, jobId: prompt.jobId, value });
+        const serialized = serializeNamingReply({
+          action: sidecarAction,
+          jobId: prompt.jobId,
+          value,
+        });
         pushEvent({
           event: "stage",
           jobId: prompt.jobId,
@@ -2402,24 +3438,82 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
           stage: `stdin -> ${serialized}`,
           pct: 52,
         });
-        if (!resolver && isTauriDesktop()) {
-          syncDesktop("sendPluginNamingReply", () =>
-            desktopCommands.sendPluginNamingReply({ action, jobId: prompt.jobId, value }),
-          );
-          set({ namingPrompt: null });
-        }
       }
-      if (resolver) resolver({ action, value });
+      if (resolver) {
+        set({ namingPrompt: null, _namingResolver: null });
+        resolver({ action: sidecarAction, value });
+        return;
+      }
+      if (!prompt || !isTauriDesktop()) return;
+      if (sidecarAction === "cancel") {
+        get().cancelKaelovunJob("cancel");
+        return;
+      }
+      try {
+        // Set this before sending the reply so the next awaiting_name event
+        // (which the sidecar may emit almost immediately) sees it.
+        if (autoRest) set({ _autoNameRemaining: true });
+        await desktopCommands.sendPluginNamingReply({
+          action: sidecarAction,
+          jobId: prompt.jobId,
+          value,
+        });
+        const activeInboxId = get()._activeInboxId;
+        set((st) => ({
+          namingPrompt: null,
+          inbox: activeInboxId
+            ? st.inbox.map((i) =>
+                i.id === activeInboxId ? { ...i, status: "processing" } : i,
+              )
+            : st.inbox,
+        }));
+        if (sidecarAction === "skip") {
+          get().showToast(getStrings(get().language).namingSkip, "info");
+        }
+        if (activeInboxId) get()._save();
+      } catch (err) {
+        const msg = errorMessage(err);
+        pushEvent({
+          event: "error",
+          jobId: prompt.jobId,
+          timestamp: new Date().toISOString(),
+          message: msg,
+        });
+        get().showToast(msg, "error");
+        set({ namingPrompt: null, _autoNameRemaining: false });
+      }
     },
 
-    cancelKaelovunJob: () => {
-      set({ _cancelFlag: true });
+    cancelKaelovunJob: (reason = "cancel") => {
+      const wasBusy = get()._kaelovunBusy;
+      const wasDraining = get()._kaelovunDraining;
+      set({
+        _cancelFlag: true,
+        _cancelReason: reason,
+        namingPrompt: null,
+        _kaelovunDraining: false,
+        _autoNameRemaining: false,
+        queuePaused: false,
+      });
       const resolver = get()._namingResolver;
-      if (resolver) resolver({ action: "cancel" });
+      if (resolver) {
+        set({ _namingResolver: null });
+        resolver({ action: "cancel" });
+      }
       if (isTauriDesktop()) {
         syncDesktop("cancelPluginJob", () => desktopCommands.cancelPluginJob());
+        if (!wasBusy && wasDraining) {
+          // Paused between rows: no active job will reach the runKaelovunIngest
+          // finally block, so release the persistent session here.
+          void closeDesktopKaelovunSession();
+        }
       }
-      get().showToast(getStrings(get().language).toastCancellingJob, "warning");
+      const t = getStrings(get().language);
+      if (reason === "skip") {
+        get().showToast(t.namingSkip, "info");
+      } else {
+        get().showToast(t.toastCancellingJob, "warning");
+      }
     },
 
     resetWorkspace: async () => {
@@ -2448,7 +3542,20 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
         activity: SEED_ACTIVITY,
         inbox: SEED_INBOX,
         basketIds: [],
-        archivePrefs: DEFAULT_ARCHIVE_PREFS,
+        archivePrefs: {
+          ...DEFAULT_ARCHIVE_PREFS,
+          convertDefaults: { ...DEFAULT_ARCHIVE_PREFS.convertDefaults },
+        },
+        nameHistory: [],
+        archiveReports: [],
+        queuePaused: false,
+        convertDialogOpen: false,
+        convertRunning: false,
+        convertJobId: null,
+        convertEvents: [],
+        convertError: null,
+        convertCancelled: false,
+        resumeRunning: false,
         aiConfig: DEFAULT_AI_CONFIG,
         chatThreads: [],
         activeThreadId: null,
@@ -2470,6 +3577,17 @@ export const useEvouryStore = create<EvouryState>((set, get) => {
       get().setTheme(DEFAULT_THEME_ID);
       get().setLanguage(DEFAULT_LANGUAGE);
       get()._save();
+      if (isTauriDesktop()) {
+        try {
+          const response = await desktopCommands.kaelovunApplySettings({}, true);
+          set((s) => ({
+            archivePrefs: mapKaelovunSettingsToPrefs(s.archivePrefs, response),
+          }));
+          get()._save();
+        } catch (err) {
+          console.warn("[Evoury Kaelovun] settings reset during workspace reset failed:", err);
+        }
+      }
       get().showToast(getStrings(get().language).toastWorkspaceReset, "info");
     },
 

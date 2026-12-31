@@ -7,7 +7,6 @@ import {
   ChevronRight,
   FolderOpen,
   Heart,
-  Layers,
   Pin,
   RefreshCw,
   Search,
@@ -43,7 +42,8 @@ export function Inspector({ asset }: { asset: Asset | null }) {
     toggleAssetInCollection,
     toggleAssetInProject,
     openViewer,
-    openCompare,
+    openArchive,
+    openStackArchives,
     runIntegritySweep,
     convertAssetFormat,
     regeneratePreview,
@@ -91,7 +91,6 @@ export function Inspector({ asset }: { asset: Asset | null }) {
   const stackMembers = asset.stackKey
     ? sortStackMembers(assets.filter((a) => !a.trashed && a.stackKey === asset.stackKey))
     : [];
-  const stackSiblings = stackMembers.filter((a) => a.id !== asset.id);
   const linkableAssets = assets.filter(
     (a) => !a.trashed && a.id !== asset.id && (!asset.stackKey || a.stackKey !== asset.stackKey),
   );
@@ -285,23 +284,34 @@ export function Inspector({ asset }: { asset: Asset | null }) {
             </div>
           </div>
 
-          {stackSiblings.length > 0 && (
-            <button
-              type="button"
-              onClick={() => openCompare(asset.id, stackSiblings[0].id)}
-              className="mac-btn-primary w-full"
-            >
-              <Layers className="w-3.5 h-3.5" /> {t.compareWith} {stackSiblings[0].versionLabel ?? stackSiblings[0].name}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void openArchive(asset.id)}
+            title={`${t.openArchive}: ${asset.archivePath}`}
+            aria-label={`${t.openArchive}: ${asset.name}`}
+            className="mac-btn-primary w-full"
+          >
+            <FolderOpen className="w-3.5 h-3.5" /> {t.openArchive}
+          </button>
         </div>
 
         {/* Version Stack */}
         <div className="space-y-2 pt-3.5" style={{ borderTop: "0.5px solid var(--mac-hairline)" }}>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: "var(--evoury-text-dim)" }}>
               {t.versionStack} {stackMembers.length > 1 ? `(${stackMembers.length})` : ""}
             </span>
+            {stackMembers.length > 1 && (
+              <button
+                type="button"
+                onClick={() => void openStackArchives(asset.id)}
+                title={t.openAllStackArchives}
+                aria-label={t.openAllStackArchives}
+                className="mac-btn h-6 px-2 text-[10px] shrink-0"
+              >
+                <FolderOpen className="w-3 h-3" /> {t.openAllArchives}
+              </button>
+            )}
           </div>
 
           {stackMembers.length > 1 ? (
@@ -354,6 +364,9 @@ export function Inspector({ asset }: { asset: Asset | null }) {
                           </div>
                         </button>
                         <div className="flex items-center gap-0.5 shrink-0">
+                          <button type="button" onClick={() => void openArchive(m.id)} title={`${t.openArchive}: ${m.name}`} aria-label={`${t.openArchive}: ${m.name}`} className="p-1 rounded mac-hover-row cursor-pointer" style={{ color: "var(--evoury-accent)" }}>
+                            <FolderOpen className="w-3 h-3" />
+                          </button>
                           <button type="button" disabled={idx === 0} onClick={() => moveStackMember(m.id, -1)} aria-label={`${t.paginationPrev}: ${m.name}`} className="p-1 rounded disabled:opacity-30 mac-hover-row cursor-pointer" style={{ color: "var(--evoury-text-dim)" }}>
                             <ArrowUp className="w-3 h-3" />
                           </button>

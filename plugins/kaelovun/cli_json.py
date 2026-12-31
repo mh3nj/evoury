@@ -28,6 +28,25 @@ INVALID_NAME_RE = re.compile(r'[<>:"/\\|?*]+')
 _WRITE_LOCK = threading.RLock()
 _STATE_LOCK = threading.RLock()
 _CURRENT: Dict[str, object] = {"job_id": None, "stream": None}
+_NAMING_READER: Optional[Callable[..., Dict]] = None
+
+
+def set_naming_reader(reader: Optional[Callable[..., Dict]]) -> None:
+    """Install a custom naming reply source (used by the long-lived session)."""
+    global _NAMING_READER
+    _NAMING_READER = reader
+
+
+def normalize_naming_reply(data, job_id: str, default_name: str) -> Dict[str, str]:
+    if not isinstance(data, dict):
+        return {"action": "name", "jobId": job_id, "value": sanitize_archive_name(default_name)}
+    action = str(data.get("action", "name")).lower()
+    if action not in ("name", "skip", "cancel"):
+        action = "name"
+    result: Dict[str, str] = {"action": action, "jobId": job_id}
+    if action == "name":
+        result["value"] = sanitize_archive_name(str(data.get("value", "")), default_name)
+    return result
 
 
 def utc_now_iso() -> str:
@@ -108,6 +127,8 @@ def read_naming_reply(
     in_stream: TextIO = None,
 ) -> Dict[str, str]:
     """Wait for one JSON reply line on stdin during the naming handoff."""
+    if in_stream is None and _NAMING_READER is not None:
+        return normalize_naming_reply(_NAMING_READER(job_id), job_id, default_name)
     source = in_stream or sys.stdin
     try:
         raw = source.readline()
@@ -119,16 +140,7 @@ def read_naming_reply(
         data = json.loads(raw)
     except (TypeError, ValueError):
         return {"action": "name", "jobId": job_id, "value": sanitize_archive_name(default_name)}
-    if not isinstance(data, dict):
-        return {"action": "name", "jobId": job_id, "value": sanitize_archive_name(default_name)}
-
-    action = str(data.get("action", "name")).lower()
-    if action not in ("name", "skip", "cancel"):
-        action = "name"
-    result: Dict[str, str] = {"action": action, "jobId": job_id}
-    if action == "name":
-        result["value"] = sanitize_archive_name(str(data.get("value", "")), default_name)
-    return result
+    return normalize_naming_reply(data, job_id, default_name)
 
 
 def request_interactive_name(

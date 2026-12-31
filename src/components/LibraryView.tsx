@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookmarkPlus,
   ChevronLeft,
@@ -18,6 +18,7 @@ import {
   formatBytes,
   groupVersionStacks,
   matchesDominantColor,
+  sortStackMembers,
 } from "../lib/catalog-logic";
 import { AssetPreview } from "./AssetPreview";
 import { COLOR_PRESETS } from "./ColorSearchControl";
@@ -25,6 +26,7 @@ import { PaginationBar } from "./PaginationBar";
 import { paginate } from "../lib/pagination";
 import { searchAssetsFTS } from "../lib/search";
 import { getStrings } from "../lib/i18n";
+import { formatComboParts } from "../lib/shortcuts";
 import { useEvouryStore } from "../store/useEvouryStore";
 import type { Asset } from "../types/evoury";
 
@@ -43,6 +45,7 @@ export function LibraryView() {
     viewMode,
     gridSize,
     stackVersions,
+    shortcuts,
     selectedAssetIds,
     templates,
     setSearchQuery,
@@ -55,6 +58,8 @@ export function LibraryView() {
     clearSelection,
     openViewer,
     openCompare,
+    openArchive,
+    openStackArchives,
     toggleFavorite,
     addTagToAssets,
     batchRenameAssets,
@@ -81,7 +86,9 @@ export function LibraryView() {
 
   const t = getStrings(language);
   const [scanningLibrary, setScanningLibrary] = useState(false);
+  const [suggestions, setSuggestions] = useState<ReturnType<typeof findAutoStackSuggestions>>([]);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; asset: Asset } | null>(null);
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [batchTag, setBatchTag] = useState("");
   const [batchPrefix, setBatchPrefix] = useState("");
   const [page, setPage] = useState(1);
@@ -134,22 +141,39 @@ export function LibraryView() {
   }, [assets, collections, sidebarFilter, colorFilter, colorTolerance, similarToId]);
 
   const searchHits = useMemo(() => {
-    const hits = searchAssetsFTS(scopedAssets, searchQuery);
-    if (!searchQuery.trim()) {
+    const hits = searchAssetsFTS(scopedAssets, deferredSearchQuery);
+    if (!deferredSearchQuery.trim()) {
       hits.sort((a, b) => {
         if (sortBy === "name") return a.asset.name.localeCompare(b.asset.name);
         if (sortBy === "size") return b.asset.fileSize - a.asset.fileSize;
         if (sortBy === "rating") return b.asset.rating - a.asset.rating;
-        return new Date(b.asset.modifiedAt).getTime() - new Date(a.asset.modifiedAt).getTime();
+        return Date.parse(b.asset.modifiedAt) - Date.parse(a.asset.modifiedAt);
       });
     }
     return hits;
-  }, [scopedAssets, searchQuery, sortBy]);
+  }, [scopedAssets, deferredSearchQuery, sortBy]);
 
   const matchedMap = useMemo(
     () => new Map(searchHits.map((h) => [h.asset.id, h.matchedInside])),
     [searchHits],
   );
+
+  const stackMembersById = useMemo(() => {
+    const byKey = new Map<string, Asset[]>();
+    for (const a of scopedAssets) {
+      if (!a.stackKey) continue;
+      const list = byKey.get(a.stackKey) ?? [];
+      list.push(a);
+      byKey.set(a.stackKey, list);
+    }
+    const map = new Map<string, Asset[]>();
+    for (const list of byKey.values()) {
+      if (list.length <= 1) continue;
+      const sorted = sortStackMembers(list);
+      for (const m of sorted) map.set(m.id, sorted);
+    }
+    return map;
+  }, [scopedAssets]);
 
   const stacks = useMemo(
     () => groupVersionStacks(searchHits.map((h) => h.asset), stackVersions && sidebarFilter.type !== "trash"),
@@ -170,13 +194,25 @@ export function LibraryView() {
   );
   const activePagination = viewMode === "grid" ? pagedStacks : pagedList;
 
-  const suggestions = useMemo(
-    () =>
-      sidebarFilter.type === "trash"
-        ? []
-        : findAutoStackSuggestions(assets, dismissedStackSuggestions).slice(0, 1),
-    [assets, dismissedStackSuggestions, sidebarFilter.type],
-  );
+  // Pairwise visual/name indexing is deferred so it never blocks first paint,
+  // search typing, or a progressive hydration batch from rendering.
+  useEffect(() => {
+    if (sidebarFilter.type === "trash") {
+      setSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setSuggestions(
+        findAutoStackSuggestions(assets, dismissedStackSuggestions).slice(0, 1),
+      );
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [assets, dismissedStackSuggestions, sidebarFilter.type]);
 
   useEffect(() => {
     const onSlide = (ev: Event) => {
@@ -289,6 +325,11 @@ export function LibraryView() {
     } finally {
       setScanningLibrary(false);
     }
+  };
+
+  const kbdFor = (id: string, fallback: string): string => {
+    const binding = shortcuts.find((s) => s.id === id)?.keys;
+    return binding ? formatComboParts(binding).join("") : fallback;
   };
 
   return (
@@ -519,7 +560,8 @@ export function LibraryView() {
               const stepSlide = (delta: number) => {
                 if (!stack.isStacked) return;
                 const len = stack.members.length;
-                const nextIdx = (activeIdx + delta + len) % len;
+                const curIdx = Math.min(rawIdx, len - 1);
+                const nextIdx = (curIdx + delta + len) % len;
                 setSlideIndexByStack((prev) => ({ ...prev, [stack.key]: nextIdx }));
                 selectAsset(stack.members[nextIdx].id, false);
               };
@@ -640,13 +682,11 @@ export function LibraryView() {
                     {stack.isStacked && (
                       <>
                         <div
-                          className="pointer-events-none absolute top-2 right-2 px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium tabular-nums"
+                          className="pointer-events-none absolute top-2 right-2 max-w-[58%] truncate px-1.5 py-0.5 rounded-[5px] text-[10px] font-medium tabular-nums"
                           style={{ background: "rgba(20,20,24,0.68)", color: "#f5f5f7", backdropFilter: "blur(8px)" }}
                         >
                           {activeIdx + 1}/{stack.members.length}
-                          <span className="hidden group-hover:inline group-focus-within:inline">
-                            {a.versionLabel ? ` · ${a.versionLabel}` : ""}
-                          </span>
+                          {a.versionLabel ? ` · ${a.versionLabel}` : ""}
                         </div>
 
                         <button
@@ -656,7 +696,7 @@ export function LibraryView() {
                             stepSlide(-1);
                           }}
                           aria-label={`${t.paginationPrev}: ${stack.primary.name}`}
-                          className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-6 h-6 rounded-full flex items-center justify-center transition-all opacity-0 group-hover:opacity-95 group-focus-within:opacity-95 hover:scale-105 cursor-pointer"
+                          className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-6 h-6 rounded-full flex items-center justify-center transition-all opacity-90 hover:opacity-100 hover:scale-105 cursor-pointer"
                           style={{ background: "rgba(20,20,24,0.65)", color: "#f5f5f7", backdropFilter: "blur(10px)" }}
                         >
                           <ChevronLeft className="w-3.5 h-3.5" />
@@ -669,34 +709,12 @@ export function LibraryView() {
                             stepSlide(1);
                           }}
                           aria-label={`${t.paginationNext}: ${stack.primary.name}`}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-6 h-6 rounded-full flex items-center justify-center transition-all opacity-0 group-hover:opacity-95 group-focus-within:opacity-95 hover:scale-105 cursor-pointer"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-6 h-6 rounded-full flex items-center justify-center transition-all opacity-90 hover:opacity-100 hover:scale-105 cursor-pointer"
                           style={{ background: "rgba(20,20,24,0.65)", color: "#f5f5f7", backdropFilter: "blur(10px)" }}
                         >
                           <ChevronRight className="w-3.5 h-3.5" />
                         </button>
 
-                        <div
-                          className="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-2 py-1 rounded-full transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                          style={{ background: "rgba(20,20,24,0.55)", backdropFilter: "blur(10px)" }}
-                        >
-                          {stack.members.map((m, idx) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              aria-label={`${t.slideWord} ${idx + 1}: ${m.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSlideIndexByStack((prev) => ({ ...prev, [stack.key]: idx }));
-                                selectAsset(m.id, false);
-                              }}
-                              className="w-1.5 h-1.5 rounded-full transition-transform cursor-pointer"
-                              style={{
-                                background: idx === activeIdx ? "#f5f5f7" : "rgba(245,245,247,0.42)",
-                                transform: idx === activeIdx ? "scale(1.3)" : "scale(1)",
-                              }}
-                            />
-                          ))}
-                        </div>
                       </>
                     )}
 
@@ -734,6 +752,91 @@ export function LibraryView() {
                       </div>
                     )}
                   </div>
+
+                  {stack.isStacked && (
+                    <div className="px-2 pt-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1.5 px-0.5">
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-medium truncate"
+                          style={{ color: "var(--evoury-text-dim)" }}
+                        >
+                          <Layers className="w-3 h-3 shrink-0" strokeWidth={1.7} />
+                          {stack.members.length} {t.altsWord}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void openStackArchives(a.id)}
+                          title={t.openAllStackArchives}
+                          aria-label={t.openAllStackArchives}
+                          className="inline-flex items-center gap-1 text-[10px] font-medium hover:underline shrink-0 cursor-pointer"
+                          style={{ color: "var(--evoury-accent)" }}
+                        >
+                          <FolderOpen className="w-3 h-3" strokeWidth={1.7} />
+                          {t.openAllArchives}
+                        </button>
+                      </div>
+                      <div
+                        className="flex items-center gap-1 overflow-x-auto pb-0.5"
+                        role="group"
+                        aria-label={t.versionStack}
+                      >
+                        {stack.members.map((m, idx) => {
+                          const activeAlt = idx === activeIdx;
+                          return (
+                            <div
+                              key={m.id}
+                              className="inline-flex items-center rounded-[6px] overflow-hidden shrink-0"
+                              style={{
+                                background: activeAlt ? "var(--evoury-accent-glow)" : "var(--mac-segment-track)",
+                                boxShadow: activeAlt ? "inset 0 0 0 1px var(--evoury-accent)" : "var(--mac-edge-ring)",
+                              }}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                selectAsset(m.id, false);
+                                setSlideIndexByStack((prev) => ({ ...prev, [stack.key]: idx }));
+                                setCtxMenu({ x: e.clientX, y: e.clientY, asset: m });
+                              }}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSlideIndexByStack((prev) => ({ ...prev, [stack.key]: idx }));
+                                  selectAsset(m.id, false);
+                                }}
+                                title={m.name}
+                                aria-label={`${t.slideWord} ${idx + 1}: ${m.name}`}
+                                aria-pressed={activeAlt}
+                                className="inline-flex items-center gap-1 ps-1 pe-1.5 h-6 text-[10px] font-medium cursor-pointer min-w-0"
+                                style={{ color: activeAlt ? "var(--evoury-text)" : "var(--evoury-text-dim)" }}
+                              >
+                                <AssetPreview
+                                  asset={m}
+                                  useThumb
+                                  alt={m.name}
+                                  className="w-5 h-4 rounded-[3px] object-cover shrink-0"
+                                  iconClassName="w-2.5 h-2.5"
+                                />
+                                <span className="max-w-[56px] truncate">
+                                  {m.versionLabel ?? `${t.slideWord} ${idx + 1}`}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void openArchive(m.id)}
+                                title={`${t.openArchive}: ${m.name}`}
+                                aria-label={`${t.openArchive}: ${m.name}`}
+                                className="w-5 h-6 inline-flex items-center justify-center cursor-pointer"
+                                style={{ color: "var(--evoury-accent)" }}
+                              >
+                                <FolderOpen className="w-2.5 h-2.5" strokeWidth={1.7} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -782,6 +885,7 @@ export function LibraryView() {
                   const selected = selectedAssetIds.includes(a.id);
                   const rowDropTarget =
                     dragOverRowId === a.id && draggingAssetId !== null && draggingAssetId !== a.id;
+                  const stackMates = stackMembersById.get(a.id);
                   return (
                     <tr
                       key={a.id}
@@ -838,16 +942,18 @@ export function LibraryView() {
                         opacity: draggingAssetId === a.id ? 0.55 : 1,
                       }}
                     >
-                      <td className="px-4 h-10 font-medium" style={{ color: "var(--evoury-text)" }}>
-                        <div className="flex items-center gap-2.5">
-                          <AssetPreview
-                            asset={a}
-                            useThumb
-                            alt={a.name}
-                            className="w-7 h-5 rounded-[4px] object-cover shrink-0"
-                            iconClassName="w-3.5 h-3.5"
-                          />
-                          <span className="truncate">{a.name}</span>
+                      <td className="px-4 py-2 font-medium align-middle" style={{ color: "var(--evoury-text)" }}>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <AssetPreview
+                              asset={a}
+                              useThumb
+                              alt={a.name}
+                              className="w-7 h-5 rounded-[4px] object-cover shrink-0"
+                              iconClassName="w-3.5 h-3.5"
+                            />
+                            <span className="truncate">{a.name}</span>
+                          </div>
                           {rowDropTarget && (
                             <span
                               className="text-[10px] font-semibold px-1.5 py-0.5 rounded whitespace-nowrap"
@@ -859,18 +965,87 @@ export function LibraryView() {
                               {t.dropToStack}
                             </span>
                           )}
-                          {a.stackKey && (
-                            <span
-                              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded whitespace-nowrap"
-                              style={{
-                                background: "var(--mac-segment-track)",
-                                color: "var(--evoury-text-dim)",
-                              }}
-                              title={t.versionStack}
+                          {stackMates && (
+                            <div
+                              className="inline-flex flex-wrap items-center gap-1"
+                              role="group"
+                              aria-label={t.versionStack}
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
                             >
-                              <Layers className="w-2.5 h-2.5" strokeWidth={1.8} />
-                              {a.versionLabel ?? t.slideWord}
-                            </span>
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[10px] px-1 py-0.5 rounded whitespace-nowrap"
+                                style={{
+                                  background: "var(--mac-segment-track)",
+                                  color: "var(--evoury-text-dim)",
+                                }}
+                                title={t.versionStack}
+                              >
+                                <Layers className="w-2.5 h-2.5" strokeWidth={1.8} />
+                                {stackMates.length} {t.altsWord}
+                              </span>
+                              {stackMates.map((m, idx) => {
+                                const activeAlt = m.id === a.id;
+                                return (
+                                  <span
+                                    key={m.id}
+                                    className="inline-flex items-center rounded-[5px] overflow-hidden"
+                                    style={{
+                                      background: activeAlt ? "var(--evoury-accent-glow)" : "var(--mac-segment-track)",
+                                      boxShadow: activeAlt ? "inset 0 0 0 1px var(--evoury-accent)" : "var(--mac-edge-ring)",
+                                    }}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      selectAsset(m.id, false);
+                                      setCtxMenu({ x: e.clientX, y: e.clientY, asset: m });
+                                    }}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        selectAsset(m.id, false);
+                                      }}
+                                      title={m.name}
+                                      aria-label={`${t.slideWord} ${idx + 1}: ${m.name}`}
+                                      aria-pressed={activeAlt}
+                                      className="px-1.5 h-5 text-[10px] font-medium whitespace-nowrap cursor-pointer"
+                                      style={{ color: activeAlt ? "var(--evoury-text)" : "var(--evoury-text-dim)" }}
+                                    >
+                                      {m.versionLabel ?? `${t.slideWord} ${idx + 1}`}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void openArchive(m.id);
+                                      }}
+                                      title={`${t.openArchive}: ${m.name}`}
+                                      aria-label={`${t.openArchive}: ${m.name}`}
+                                      className="w-5 h-5 inline-flex items-center justify-center cursor-pointer"
+                                      style={{ color: "var(--evoury-accent)" }}
+                                    >
+                                      <FolderOpen className="w-2.5 h-2.5" strokeWidth={1.7} />
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void openStackArchives(a.id);
+                                }}
+                                title={t.openAllStackArchives}
+                                aria-label={t.openAllStackArchives}
+                                className="inline-flex items-center gap-1 h-5 px-1 text-[10px] font-medium whitespace-nowrap hover:underline cursor-pointer"
+                                style={{ color: "var(--evoury-accent)" }}
+                              >
+                                <FolderOpen className="w-2.5 h-2.5" strokeWidth={1.7} />
+                                {t.openAllArchives}
+                              </button>
+                            </div>
                           )}
                         </div>
                       </td>
@@ -977,16 +1152,19 @@ export function LibraryView() {
       {/* Frosted macOS Context Menu */}
       {ctxMenu && (
         <div
-          className="mac-popover mac-animate-sheet fixed z-50 w-56 p-1.5 text-[12px]"
+          className="mac-popover mac-animate-sheet fixed z-50 w-64 p-1.5 text-[12px]"
           style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 236),
-            top: Math.min(ctxMenu.y, window.innerHeight - 330),
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 268)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 448)),
+            maxHeight: "calc(100vh - 16px)",
+            overflowY: "auto",
             color: "var(--evoury-text)",
           }}
           role="menu"
           onClick={(e) => e.stopPropagation()}
         >
           {[
+            { label: t.openArchive, kbd: kbdFor("open_archive", "Ctrl+O"), action: () => void openArchive(ctxMenu.asset.id) },
             { label: t.ctxQuickLook, kbd: "Space", action: () => openViewer(ctxMenu.asset.id) },
             { label: t.ctxArchiveContents, action: () => openViewer(ctxMenu.asset.id, "archive") },
             { label: t.ctxConvert7z, action: () => void convertAssetFormat(ctxMenu.asset.id, "7z") },
@@ -1017,14 +1195,29 @@ export function LibraryView() {
                 type="button"
                 role="menuitem"
                 onClick={() => {
+                  void openStackArchives(ctxMenu.asset.id);
+                  setCtxMenu(null);
+                }}
+                className="w-full px-2.5 h-7 rounded-[5px] flex items-center justify-between gap-2 text-start mac-hover-row cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <FolderOpen className="w-3 h-3 shrink-0" strokeWidth={1.6} />
+                  <span className="truncate">{t.openAllStackArchives}</span>
+                </span>
+                <kbd className="mac-kbd shrink-0">{kbdFor("open_stack_archives", "Ctrl+Shift+O")}</kbd>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
                   const sibling = assets.find((x) => x.stackKey === ctxMenu.asset.stackKey && x.id !== ctxMenu.asset.id);
                   if (sibling) openCompare(ctxMenu.asset.id, sibling.id);
                   setCtxMenu(null);
                 }}
-                className="w-full px-2.5 h-7 rounded-[5px] flex items-center justify-between text-start mac-hover-row cursor-pointer"
+                className="w-full px-2.5 h-7 rounded-[5px] flex items-center justify-between gap-2 text-start mac-hover-row cursor-pointer"
               >
                 <span>{t.ctxCompareVersion}</span>
-                <kbd className="mac-kbd">C</kbd>
+                <kbd className="mac-kbd shrink-0">{kbdFor("compare_versions", "C")}</kbd>
               </button>
               <button
                 type="button"

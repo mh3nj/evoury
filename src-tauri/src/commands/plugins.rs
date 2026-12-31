@@ -1,5 +1,5 @@
 use crate::state::AppState;
-use atlas_plugins::kaelovun::KaelovunPlugin;
+use atlas_plugins::kaelovun::{outcome_json, KaelovunPlugin};
 use atlas_plugins::lookforge::LookForgePlugin;
 use atlas_plugins::mindindex::{semantic_search, MindIndexPlugin, SemanticHit};
 use atlas_plugins::orbitrender::OrbitRenderPlugin;
@@ -67,6 +67,93 @@ pub async fn run_plugin_job(
         other => return Err(format!("Unknown plugin: {other}")),
     };
     res.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn start_kaelovun_session(state: State<'_, AppState>) -> Result<(), String> {
+    KaelovunPlugin::new(state.runner.clone(), state.bus.clone())
+        .start_session()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn run_kaelovun_session_job(
+    state: State<'_, AppState>,
+    req: PluginJobRequest,
+) -> Result<serde_json::Value, String> {
+    if req.plugin_id != "kaelovun" {
+        return Err(format!(
+            "Session jobs are only available for Kaelovun (got {})",
+            req.plugin_id
+        ));
+    }
+    let mode = req.mode.clone();
+    let plugin = KaelovunPlugin::new(state.runner.clone(), state.bus.clone());
+    let (_job_id, done) = plugin
+        .spawn_session_job(&req)
+        .map_err(|e| e.to_string())?;
+    let outcome = done
+        .await
+        .map_err(|_| "Kaelovun session job ended without reporting a result".to_string())?;
+    Ok(outcome_json(&mode, outcome))
+}
+
+#[tauri::command]
+pub fn close_kaelovun_session(state: State<'_, AppState>) -> Result<(), String> {
+    state.runner.close_session().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pause_kaelovun_session(state: State<'_, AppState>) -> Result<(), String> {
+    state.runner.pause_session().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn resume_kaelovun_session(state: State<'_, AppState>) -> Result<(), String> {
+    state.runner.resume_session().map_err(|e| e.to_string())
+}
+
+fn kaelovun_plugin(state: &State<'_, AppState>) -> KaelovunPlugin {
+    KaelovunPlugin::new(state.runner.clone(), state.bus.clone())
+}
+
+#[tauri::command]
+pub fn kaelovun_get_settings(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    kaelovun_plugin(&state)
+        .run_meta(&["--json", "--get-settings"], None)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn kaelovun_apply_settings(
+    state: State<'_, AppState>,
+    values: serde_json::Value,
+    reset: bool,
+) -> Result<serde_json::Value, String> {
+    let payload = serde_json::json!({ "values": values, "reset": reset }).to_string();
+    kaelovun_plugin(&state)
+        .run_meta(&["--json", "--apply-settings"], Some(&payload))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn kaelovun_get_name_history(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, String> {
+    kaelovun_plugin(&state)
+        .run_meta(&["--json", "--get-name-history"], None)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn kaelovun_add_name_history(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<serde_json::Value, String> {
+    let arg = format!("--add-name-history={name}");
+    kaelovun_plugin(&state)
+        .run_meta(&["--json", &arg], None)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

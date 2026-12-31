@@ -1,5 +1,7 @@
 """Processor behaviour that protects data: preview order, naming, publish, retry."""
 
+import io
+import json
 import sys
 import threading
 import time
@@ -12,10 +14,13 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from conftest import FakeConfig, RecordingLogger, needs_7z  # noqa: E402
 
+import cli_json  # noqa: E402
+
 from files.archive import ArchiveManager
+from files.archive_prefs import load_prefs
 from pipeline.asset_package import AssetFile, FileCategory
 from pipeline.job import Job, JobStatus
-from pipeline.processor import AssetProcessor
+from pipeline.processor import AssetProcessor, AssetSkipped
 
 
 def make_processor(tmp_path, **overrides):
@@ -43,6 +48,79 @@ def snapshot(folder: Path):
 
 
 # ── preview / naming order ───────────────────────────────────
+
+class TestJsonInteractiveNaming:
+    def test_awaiting_name_emits_existing_preview_file(self, tmp_path, monkeypatch):
+        p = make_processor(tmp_path)
+        p.interactive_naming = True
+        psd = tmp_path / "poster.psd"
+        psd.write_text("psd")
+        preview = tmp_path / "poster.avif"
+        preview.write_bytes(b"avif")
+        asset = AssetFile(
+            psd, Path("poster.psd"), FileCategory.TRANSFORMABLE, "photoshop",
+            preview_path=preview,
+        )
+        package = MagicMock()
+        package.get_all_files.return_value = [asset]
+        job = Job(psd)
+
+        stream = io.StringIO()
+        cli_json.set_current_emitter("job-1", stream)
+        try:
+            monkeypatch.setattr(
+                cli_json, "read_naming_reply",
+                lambda job_id, default: {"action": "name", "jobId": job_id, "value": "Custom Pack"},
+            )
+            name = p._ask_json_name(job, package, [asset], "poster")
+        finally:
+            cli_json.clear_current_emitter()
+
+        assert name == "Custom Pack"
+        event = json.loads(stream.getvalue().strip())
+        assert event["event"] == "awaiting_name"
+        assert event["defaultName"] == "poster"
+        assert event["previewUrl"] == str(preview)
+        assert Path(event["previewUrl"]).is_file()
+
+    def test_skip_reply_skips_only_current_package(self, tmp_path, monkeypatch):
+        p = make_processor(tmp_path)
+        p.interactive_naming = True
+        psd = tmp_path / "poster.psd"
+        psd.write_text("psd")
+        asset = AssetFile(
+            psd, Path("poster.psd"), FileCategory.TRANSFORMABLE, "photoshop",
+            preview_path=psd,
+        )
+        package = MagicMock()
+        package.get_all_files.return_value = [asset]
+        job = Job(psd)
+
+        cli_json.set_current_emitter("job-skip", io.StringIO())
+        try:
+            monkeypatch.setattr(
+                cli_json,
+                "read_naming_reply",
+                lambda job_id, default: {"action": "skip", "jobId": job_id},
+            )
+            with pytest.raises(AssetSkipped):
+                p._ask_json_name(job, package, [asset], "poster")
+        finally:
+            cli_json.clear_current_emitter()
+
+    def test_process_counts_asset_skip_without_failing(self, tmp_path, monkeypatch):
+        p = make_processor(tmp_path)
+        job = Job(tmp_path / "poster.psd")
+
+        def skip_once(_job):
+            raise AssetSkipped("skipped for later")
+
+        monkeypatch.setattr(p, "_process_once", skip_once)
+        p.process(job)
+        assert p._skipped == 1
+        assert p._failed == 0
+        assert job.status == JobStatus.SKIPPED
+
 
 class TestPreviewOrder:
     def test_document_is_opened_before_preview_export_then_closed(self, tmp_path):
@@ -412,3 +490,78 @@ class TestPreviewExport:
         p, pkg, job = self.build(tmp_path)
         p._publish_archive(pkg, job)
         assert not list(tmp_path.glob("*kaelovun-part*"))
+
+
+class TestPartialCleanup:
+    def test_discard_partial_removes_all_format_partials_from_job_destination(self, tmp_path):
+        p = make_processor(tmp_path)
+        job = Job(tmp_path / "src.psd")
+        job.archive_dir = tmp_path
+        job.archive_stem = "Template for easy start"
+        for suffix in (".kaelovun-part.7z", ".kaelovun-part.rar",
+                       ".kaelovun-part.zip", ".kaelovun-part.avif"):
+            (tmp_path / f"Template for easy start{suffix}").write_bytes(b"junk")
+        keep = tmp_path / "Template for easy start.7z"
+        keep.write_bytes(b"final")
+        p._discard_partial(job)
+        assert keep.exists()
+        assert not list(tmp_path.glob("Template for easy start.kaelovun-part*"))
+
+    def test_create_sets_destination_before_creation_and_clears_stale_partials(self, tmp_path):
+        p = make_processor(tmp_path, format="zip")
+        root = make_project(tmp_path)
+        stale = tmp_path / "project.kaelovun-part.rar"
+        stale.write_bytes(b"stale")
+        asset = AssetFile(root / "readme.txt", Path("readme.txt"), FileCategory.PRESERVABLE)
+        pkg = MagicMock()
+        pkg.root_path, pkg.name, pkg.source_type = root, "project", "directory"
+        pkg.get_all_files.return_value = [asset]
+        job = Job(root)
+        job.final_name = "project"
+        p._prefs = load_prefs(p.config)
+        p._create_final_archive(pkg, job)
+        assert job.archive_dir == tmp_path
+        assert job.archive_stem == "project"
+        assert not stale.exists()
+        assert job.archive_file.exists()
+        assert job.archive_file.name == "project.kaelovun-part.zip"
+        p._discard_partial(job)
+        assert not list(tmp_path.glob("project.kaelovun-part*"))
+
+    def test_failed_creation_before_archive_file_is_set_still_cleans_partial(self, tmp_path):
+        p = make_processor(tmp_path, format="zip")
+        root = make_project(tmp_path)
+        asset = AssetFile(root / "readme.txt", Path("readme.txt"), FileCategory.PRESERVABLE)
+        pkg = MagicMock()
+        pkg.root_path, pkg.name, pkg.source_type = root, "project", "directory"
+        pkg.get_all_files.return_value = [asset]
+        job = Job(root)
+        job.final_name = "project"
+        p._prefs = load_prefs(p.config)
+
+        def broken_create(*args, **kwargs):
+            (tmp_path / "project.kaelovun-part.7z").write_bytes(b"half-written")
+            (tmp_path / "project.kaelovun-part.zip").write_bytes(b"half-written")
+            raise RuntimeError("7-Zip failed")
+
+        p.archive = MagicMock()
+        p.archive.create.side_effect = broken_create
+        with pytest.raises(RuntimeError, match="7-Zip failed"):
+            p._create_final_archive(pkg, job)
+        assert job.archive_file is None
+        assert job.archive_dir == tmp_path and job.archive_stem == "project"
+        p._discard_partial(job)
+        assert not list(tmp_path.glob("project.kaelovun-part*"))
+
+    def test_output_dir_routes_all_outputs_including_sidecar(self, tmp_path):
+        out = tmp_path / "LibraryRoot"
+        p = make_processor(tmp_path, format="zip", write_sidecar=True)
+        p.output_dir = out
+        src = make_project(tmp_path)
+        job = Job(src)
+        p.process(job)
+        assert job.status == JobStatus.DONE, job.error_message
+        assert job.archive_file.parent == out
+        assert Path(str(job.archive_file) + ".kaelovun.json").exists()
+        assert not list(src.parent.glob("project.kaelovun-part*"))
+        assert not (src.parent / "project.zip").exists()

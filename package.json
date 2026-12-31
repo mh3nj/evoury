@@ -20,7 +20,7 @@
     "preview": "vite preview",
     "clean": "node -e \"const fs=require('node:fs');for(const p of ['dist','server.js'])fs.rmSync(p,{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/lib/engines/engines.test.ts src/lib/logic.test.ts src/lib/preview-url.test.ts src/lib/v2.test.ts src/lib/tauri-bridge.test.ts"
+    "test": "tsx --test src/lib/engines/engines.test.ts src/lib/logic.test.ts src/lib/preview-url.test.ts src/lib/v2.test.ts src/lib/tauri-bridge.test.ts src/lib/kaelovun-settings.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

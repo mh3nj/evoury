@@ -35,11 +35,23 @@ function unlockLayer(layer)
     // layer throws on `visible = false` and aborts the whole loop,
     // leaving random layers visible (and the file big). Each attempt
     // is isolated so unknown properties on a build never stop us.
-    try { layer.allLocked = false; } catch (e) {}
-    try { layer.locked = false; } catch (e) {}
-    try { layer.pixelsLocked = false; } catch (e) {}
-    try { layer.positionLocked = false; } catch (e) {}
-    try { layer.transparentPixelsLocked = false; } catch (e) {}
+    // Only assign a lock when it is actually set. Photoshop's Background
+    // layer reports positionLocked/transparentPixelsLocked as true but
+    // cannot change them: assigning false there opens a modal "Set" error
+    // dialog that blocks unattended runs.
+    try { if (layer.allLocked) layer.allLocked = false; } catch (e) {}
+    try { if (layer.locked) layer.locked = false; } catch (e) {}
+    try { if (layer.pixelsLocked) layer.pixelsLocked = false; } catch (e) {}
+    try {
+        if (!layer.isBackgroundLayer && layer.positionLocked) {
+            layer.positionLocked = false;
+        }
+    } catch (e) {}
+    try {
+        if (!layer.isBackgroundLayer && layer.transparentPixelsLocked) {
+            layer.transparentPixelsLocked = false;
+        }
+    } catch (e) {}
 }
 
 

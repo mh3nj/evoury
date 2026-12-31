@@ -18,6 +18,8 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { id: "page_next", action: "Next Page", keys: "Shift+ArrowRight", category: "Navigation" },
   { id: "page_prev", action: "Previous Page", keys: "Shift+ArrowLeft", category: "Navigation" },
   { id: "quick_look", action: "Quick Preview / Viewer", keys: "Space", category: "Viewer" },
+  { id: "open_archive", action: "Open Archive in Default App", keys: "Ctrl+O", category: "Viewer" },
+  { id: "open_stack_archives", action: "Open All Stack Archives", keys: "Ctrl+Shift+O", category: "Viewer" },
   { id: "compare_versions", action: "Compare Stacked Versions", keys: "C", category: "Viewer" },
   { id: "slide_prev", action: "Previous Stack Slide", keys: "[", category: "Viewer" },
   { id: "slide_next", action: "Next Stack Slide", keys: "]", category: "Viewer" },

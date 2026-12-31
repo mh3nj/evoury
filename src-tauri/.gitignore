@@ -1,0 +1,27 @@
+# Rust build output
+/target/
+
+# Tauri generated schemas and temporary files
+/gen/
+/.tauri/
+
+# Compiled Kaelovun sidecar binaries
+/binaries/
+
+# Local environment and log files
+.env
+.env.*
+!.env.example
+*.local
+*.log
+
+# Editor and OS files
+.vscode/
+.idea/
+*.iml
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

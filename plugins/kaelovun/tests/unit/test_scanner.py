@@ -176,6 +176,30 @@ class TestAssetScanner:
             jobs2 = self.scanner.scan_folder(tmpdir)
             assert len(jobs2) == 0
 
+    def test_scan_folder_skips_completed_7z_outputs_and_picks_new_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+            nested = tmpdir / "Sub" / "Deep"
+            nested.mkdir(parents=True)
+            psd = nested / "poster.psd"
+            psd.write_text("psd")
+            archive = nested / "Custom Name.7z"
+            archive.write_bytes(b"fake 7z")
+
+            from files.session import AssetStateManager
+            state_manager = AssetStateManager(self.config, self.logger)
+            state_manager.start_processing(tmpdir)
+            state_manager.mark_file_completed(
+                tmpdir, "Sub/Deep/poster.psd", archive_name="Custom Name.7z"
+            )
+            state_manager.mark_completed(tmpdir)
+
+            assert self.scanner.scan_folder(tmpdir) == []
+
+            (tmpdir / "new.psd").write_text("new psd")
+            jobs = self.scanner.scan_folder(tmpdir)
+            assert [j.source_file.name for j in jobs] == ["new.psd"]
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

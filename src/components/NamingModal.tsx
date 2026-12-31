@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { formatBytes } from "../lib/catalog-logic";
 import { getStrings } from "../lib/i18n";
 import { serializeNamingReply } from "../lib/kaelovun-protocol";
+import { findHistoryPrefixMatch, recallHistoryName } from "../lib/name-history";
 import { useEvouryStore } from "../store/useEvouryStore";
 import type { NamingPromptState } from "../types/evoury";
 import { AssetPreview } from "./AssetPreview";
@@ -11,15 +12,53 @@ export function NamingHandoffModal({
   onReply,
 }: {
   prompt: NamingPromptState;
-  onReply: (action: "name" | "skip" | "cancel", value?: string) => void;
+  onReply: (action: "name" | "nameRest" | "skip" | "cancel", value?: string) => void;
 }) {
   const language = useEvouryStore((s) => s.language);
+  const nameHistory = useEvouryStore((s) => s.nameHistory);
   const t = getStrings(language);
   const [name, setName] = useState(prompt.defaultName);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const draftRef = useRef(prompt.defaultName);
 
   useEffect(() => {
     setName(prompt.defaultName);
+    setHistoryIndex(null);
+    draftRef.current = prompt.defaultName;
   }, [prompt.jobId, prompt.defaultName]);
+
+  const handleChange = (value: string) => {
+    setName(value);
+    setHistoryIndex(null);
+    draftRef.current = value;
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (e.altKey || e.ctrlKey || e.metaKey || nameHistory.length === 0) return;
+      e.preventDefault();
+      const direction = e.key === "ArrowUp" ? "up" : "down";
+      if (direction === "up" && historyIndex === null) {
+        draftRef.current = name;
+      }
+      const recalled = recallHistoryName(nameHistory, historyIndex, direction, draftRef.current);
+      setHistoryIndex(recalled.index);
+      if (recalled.value !== null) setName(recalled.value);
+      return;
+    }
+    if (e.key === "Tab") {
+      if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+      const match = findHistoryPrefixMatch(nameHistory, name);
+      if (!match) return;
+      e.preventDefault();
+      setName(match);
+      setHistoryIndex(null);
+      draftRef.current = match;
+      return;
+    }
+    if (e.key === "Enter" && name.trim()) onReply("name", name.trim());
+  };
 
   const previewJson = serializeNamingReply({ action: "name", jobId: prompt.jobId, value: name });
 
@@ -52,11 +91,11 @@ export function NamingHandoffModal({
               }}
               useThumb
               alt={prompt.defaultName}
-              className="w-full h-44 object-cover"
+              className="w-full h-44 object-contain"
               iconClassName="w-10 h-10"
             />
             <div className="px-3 py-2 text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>
-              AVIF · .{prompt.targetFormat}
+              Preview: AVIF. Archive: .{prompt.targetFormat}
             </div>
           </div>
 
@@ -69,12 +108,16 @@ export function NamingHandoffModal({
                 type="text"
                 autoFocus
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && name.trim()) onReply("name", name.trim());
-                }}
+                onChange={(e) => handleChange(e.target.value)}
+                onKeyDown={handleKeyDown}
                 className="mac-input w-full h-8 px-3 text-[13px]"
               />
+              <span
+                className="block text-[10px] leading-snug pt-0.5"
+                style={{ color: "var(--evoury-text-tertiary)" }}
+              >
+                {t.namingHistoryHint}
+              </span>
             </label>
 
             <div className="space-y-1">
@@ -114,7 +157,14 @@ export function NamingHandoffModal({
           <button type="button" onClick={() => onReply("cancel")} className="mac-btn" style={{ color: "var(--evoury-error)" }}>
             {t.namingCancel}
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => onReply("nameRest", name.trim() || prompt.defaultName)}
+              className="mac-btn"
+            >
+              {t.namingUseDefaultsRest}
+            </button>
             <button type="button" onClick={() => onReply("skip")} className="mac-btn">
               {t.namingSkip}
             </button>

@@ -1,5 +1,5 @@
 /**
- * Complete typed IPC bridge connecting Evoury v2.0.0's React UI to all 51 Tauri v2 Rust commands.
+ * Complete typed IPC bridge connecting Evoury v2.0.0's React UI to all 52 Tauri v2 Rust commands.
  * Includes bidirectional DTO mappers between frontend TS types and `atlas_core` Rust structs,
  * plus safe event listening without requiring an external npm dependency during web builds.
  */
@@ -62,8 +62,9 @@ export async function tauriInvoke<T>(
   return internals.invoke<T>(cmd, args);
 }
 
-export async function listenEvouryEvents(
-  handler: (payload: AtlasEventPayload) => void,
+export async function listenTauriEvent<T>(
+  eventName: string,
+  handler: (payload: T) => void,
 ): Promise<() => void> {
   const internals =
     typeof window !== "undefined" ? (window as TauriWindow).__TAURI_INTERNALS__ : undefined;
@@ -71,19 +72,63 @@ export async function listenEvouryEvents(
     return () => {};
   }
   const cbId = internals.transformCallback((evt: TauriEvent) => {
-    handler(evt.payload as AtlasEventPayload);
+    handler(evt.payload as T);
   });
   const unlistenId = await internals.invoke<number>("plugin:event|listen", {
-    event: "evoury-event",
+    event: eventName,
     target: { kind: "Any" },
     handler: cbId,
   });
   return () => {
     internals.unregisterCallback?.(cbId);
     void internals.invoke("plugin:event|unlisten", {
-      event: "evoury-event",
+      event: eventName,
       eventId: unlistenId,
     });
+  };
+}
+
+export async function listenEvouryEvents(
+  handler: (payload: AtlasEventPayload) => void,
+): Promise<() => void> {
+  return listenTauriEvent<AtlasEventPayload>("evoury-event", handler);
+}
+
+function extractDroppedPaths(payload: unknown): string[] {
+  if (Array.isArray(payload)) {
+    return payload.filter((p): p is string => typeof p === "string");
+  }
+  if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    if (Array.isArray(obj.paths)) {
+      return obj.paths.filter((p): p is string => typeof p === "string");
+    }
+  }
+  return [];
+}
+
+export interface NativeDropHandlers {
+  onEnter?: () => void;
+  onLeave?: () => void;
+  onDrop: (paths: string[]) => void;
+}
+
+/** Subscribe to Tauri's native OS drag-and-drop events (which carry real paths). */
+export async function listenNativeFileDrop(
+  handlers: NativeDropHandlers,
+): Promise<() => void> {
+  if (!isTauriDesktop()) return () => {};
+  const unlisteners = await Promise.all([
+    listenTauriEvent<unknown>("tauri://drag-enter", () => handlers.onEnter?.()),
+    listenTauriEvent<unknown>("tauri://drag-over", () => handlers.onEnter?.()),
+    listenTauriEvent<unknown>("tauri://drag-leave", () => handlers.onLeave?.()),
+    listenTauriEvent<unknown>("tauri://drag-drop", (payload) => {
+      handlers.onLeave?.();
+      handlers.onDrop(extractDroppedPaths(payload));
+    }),
+  ]);
+  return () => {
+    unlisteners.forEach((unlisten) => unlisten());
   };
 }
 
@@ -241,6 +286,35 @@ export interface RustHealthCheck {
   name: string;
   ok: boolean;
   detail: string;
+}
+
+export interface RustPickedFile {
+  path: string;
+  name: string;
+  size: number;
+  isDir: boolean;
+}
+
+export interface RustJobSummary {
+  processed: number;
+  failed: number;
+  skipped?: number;
+  warnings: number;
+  savedBytes: number;
+  durationSec: number;
+}
+
+export interface RustPluginJobResult {
+  pluginId: string;
+  jobId: string;
+  mode: string;
+  status: "completed" | "failed" | "cancelled";
+  success: boolean;
+  cancelled: boolean;
+  exitCode: number | null;
+  error: string | null;
+  summary: RustJobSummary | null;
+  warningCount: number;
 }
 
 export interface RustMcpStatus {
@@ -571,7 +645,7 @@ export function fromRustSavedSearch(r: RustSavedSearch): SavedSearch {
 }
 
 // ---------------------------------------------------------------------------
-// Complete wrappers for all 51 Tauri v2 commands registered in src-tauri/src/lib.rs
+// Complete wrappers for all 52 Tauri v2 commands registered in src-tauri/src/lib.rs
 // ---------------------------------------------------------------------------
 
 export const desktopCommands = {
@@ -625,7 +699,17 @@ export const desktopCommands = {
     mode: string;
     inputs: string[];
     options?: Record<string, unknown>;
-  }) => tauriInvoke<Record<string, unknown>>("run_plugin_job", { req }),
+  }) => tauriInvoke<RustPluginJobResult>("run_plugin_job", { req }),
+  startKaelovunSession: () => tauriInvoke<void>("start_kaelovun_session"),
+  runKaelovunSessionJob: (req: {
+    pluginId: string;
+    mode: string;
+    inputs: string[];
+    options?: Record<string, unknown>;
+  }) => tauriInvoke<RustPluginJobResult>("run_kaelovun_session_job", { req }),
+  closeKaelovunSession: () => tauriInvoke<void>("close_kaelovun_session"),
+  pauseKaelovunSession: () => tauriInvoke<void>("pause_kaelovun_session"),
+  resumeKaelovunSession: () => tauriInvoke<void>("resume_kaelovun_session"),
   sendPluginNamingReply: (reply: {
     action: "name" | "skip" | "cancel";
     jobId: string;
@@ -633,6 +717,20 @@ export const desktopCommands = {
   }) => tauriInvoke<void>("send_plugin_naming_reply", { reply }),
   cancelPluginJob: () => tauriInvoke<void>("cancel_plugin_job"),
   launchKaelovunGui: () => tauriInvoke<void>("launch_kaelovun_gui"),
+  kaelovunGetSettings: () => tauriInvoke<Record<string, unknown>>("kaelovun_get_settings"),
+  kaelovunApplySettings: (values: Record<string, unknown>, reset = false) =>
+    tauriInvoke<Record<string, unknown>>("kaelovun_apply_settings", { values, reset }),
+  kaelovunGetNameHistory: () => tauriInvoke<Record<string, unknown>>("kaelovun_get_name_history"),
+  kaelovunAddNameHistory: (name: string) =>
+    tauriInvoke<Record<string, unknown>>("kaelovun_add_name_history", { name }),
+
+  // Kaelovun native file/folder picker and dropped-path resolution (3)
+  pickPluginFiles: (title?: string) =>
+    tauriInvoke<RustPickedFile[]>("pick_plugin_files", { title: title ?? null }),
+  pickPluginFolder: (title?: string) =>
+    tauriInvoke<RustPickedFile[]>("pick_plugin_folder", { title: title ?? null }),
+  describeDroppedPaths: (paths: string[]) =>
+    tauriInvoke<RustPickedFile[]>("describe_dropped_paths", { paths }),
   typevaultAuditConflicts: () => tauriInvoke<unknown[]>("typevault_audit_conflicts"),
   rightsguardExportManifest: (scopeLabel: string, signer: string) =>
     tauriInvoke<{ matrix: unknown; html: string }>("rightsguard_export_manifest", {
@@ -642,6 +740,12 @@ export const desktopCommands = {
   shippackExportZip: (bundleName: string, outputZipPath: string) =>
     tauriInvoke<unknown>("shippack_export_zip", { bundleName, outputZipPath }),
   mindindexSearch: (query: string) => tauriInvoke<unknown[]>("mindindex_search", { query }),
+
+  // Archive opening in the user's default app (2)
+  openArchive: (archivePath: string) =>
+    tauriInvoke<void>("open_archive_in_default_app", { archivePath }),
+  revealPathInFileManager: (filePath: string) =>
+    tauriInvoke<void>("reveal_path_in_file_manager", { filePath }),
 
   // Inbox watcher & safe extraction (2)
   extractSingleEntry: (archivePath: string, entryPath: string) =>

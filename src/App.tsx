@@ -43,6 +43,7 @@ import { AssistantPanel } from "./components/AssistantPanel";
 import { AutomationPanel } from "./components/AutomationPanel";
 import { ColorSearchControl } from "./components/ColorSearchControl";
 import { CommandPalette } from "./components/CommandPalette";
+import { ConvertArchivesModal } from "./components/ConvertArchivesModal";
 import { DuplicatesPanel } from "./components/DuplicatesPanel";
 import { EnginesWorkspace } from "./components/EnginesWorkspace";
 import { FontsLicensesPanel } from "./components/FontsLicensesPanel";
@@ -107,6 +108,7 @@ export default function App() {
     viewerTab,
     compareIds,
     namingPrompt,
+    convertDialogOpen,
     toast,
     undoStack,
     redoStack,
@@ -125,6 +127,8 @@ export default function App() {
     closeViewer,
     openCompare,
     closeCompare,
+    openArchive,
+    openStackArchives,
     submitNamingReply,
     clearToast,
     showToast,
@@ -326,16 +330,27 @@ export default function App() {
         }
       }
 
-      if (matchesShortcut(e, byId("quick_look")) && activeAssetId) {
+      if (e.key === "Escape" && compareIds) {
+        e.preventDefault();
+        closeCompare();
+        return;
+      }
+      if (e.key === "Escape" && viewerAssetId) {
+        e.preventDefault();
+        closeViewer();
+        return;
+      }
+
+      if (!compareIds && matchesShortcut(e, byId("quick_look")) && activeAssetId) {
         e.preventDefault();
         if (viewerAssetId) closeViewer();
         else openViewer(activeAssetId);
-      } else if (e.key === "Escape" && viewerAssetId) {
+      } else if (matchesShortcut(e, byId("open_archive")) && activeAssetId) {
         e.preventDefault();
-        closeViewer();
-      } else if (e.key === "Escape" && compareIds) {
+        void openArchive(activeAssetId);
+      } else if (matchesShortcut(e, byId("open_stack_archives")) && activeAssetId) {
         e.preventDefault();
-        closeCompare();
+        void openStackArchives(activeAssetId);
       } else if (matchesShortcut(e, byId("toggle_favorite")) && activeAssetId) {
         e.preventDefault();
         toggleFavorite(activeAssetId);
@@ -389,6 +404,8 @@ export default function App() {
     closeViewer,
     openCompare,
     closeCompare,
+    openArchive,
+    openStackArchives,
     toggleFavorite,
     setRating,
     trashAssets,
@@ -1191,6 +1208,7 @@ export default function App() {
       )}
       {compareA && compareB && <CompareModal a={compareA} b={compareB} onClose={closeCompare} />}
       {namingPrompt && <NamingHandoffModal prompt={namingPrompt} onReply={submitNamingReply} />}
+      {convertDialogOpen && <ConvertArchivesModal />}
       <CommandPalette />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />

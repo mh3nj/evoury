@@ -18,7 +18,7 @@ pub use kaelovun::KaelovunPlugin;
 pub use manifest::{
     HealthCheck, NamingReply, PluginEvent, PluginJobRequest, PluginKind, PluginManifest,
 };
-pub use runner::{validate_absolute_existing_paths, SidecarRunner};
+pub use runner::{validate_absolute_existing_paths, JobOutcome, SidecarRunner};
 
 use async_trait::async_trait;
 use thiserror::Error;

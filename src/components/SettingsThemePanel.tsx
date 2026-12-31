@@ -20,7 +20,93 @@ import { eventToCombo, findShortcutConflict, formatComboParts } from "../lib/sho
 import { desktopCommands, isTauriDesktop } from "../lib/tauri-bridge";
 import { EVOURY_VERSION_TAG } from "../lib/version";
 import { useEvouryStore } from "../store/useEvouryStore";
-import type { LibraryRoot } from "../types/evoury";
+import type { LibraryRoot, UnifiedArchivePrefs } from "../types/evoury";
+
+function ArchiveNumberField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onCommit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+  return (
+    <label className="min-w-0 space-y-1">
+      <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>
+        {label}
+      </span>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step ?? 1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          const parsed = Number(draft);
+          if (!Number.isFinite(parsed)) {
+            setDraft(String(value));
+            return;
+          }
+          onCommit(parsed);
+          setDraft(String(Math.min(max, Math.max(min, parsed))));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        className="mac-input w-full min-w-0 px-2 tabular-nums"
+      />
+    </label>
+  );
+}
+
+function ArchiveTextField({
+  label,
+  value,
+  placeholder,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  onCommit: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+  return (
+    <label className="min-w-0 space-y-1">
+      <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>
+        {label}
+      </span>
+      <input
+        type="text"
+        value={draft}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== value) onCommit(draft);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
+        className="mac-input w-full min-w-0 px-2"
+      />
+    </label>
+  );
+}
 
 export function SettingsThemePanel() {
   const {
@@ -40,6 +126,7 @@ export function SettingsThemePanel() {
     setAutoExtractPalettes,
     extractPalettes,
     updateArchivePrefs,
+    resetArchivePrefs,
     updateStartupSettings,
     updateShortcut,
     resetShortcuts,
@@ -666,26 +753,212 @@ export function SettingsThemePanel() {
             </button>
           </div>
 
-          <div className="mac-card p-4 flex items-start justify-between gap-4 text-[12px]">
-            <div className="flex items-start gap-3">
-              <Shield className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--evoury-accent)" }} strokeWidth={1.6} />
-              <div className="space-y-1">
-                <div className="font-medium" style={{ color: "var(--evoury-text)" }}>
-                  {t.desktopSidecarHeading}
+          <div className="mac-card p-4 space-y-3 text-[12px]">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <Shield className="w-4 h-4 shrink-0 mt-0.5" style={{ color: "var(--evoury-accent)" }} strokeWidth={1.6} />
+                <div className="space-y-1 min-w-0">
+                  <div className="font-medium" style={{ color: "var(--evoury-text)" }}>
+                    {t.desktopSidecarHeading}
+                  </div>
+                  <p className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>
+                    {t.desktopSidecarDesc}
+                  </p>
                 </div>
-                <p className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>
-                  {t.desktopSidecarDesc}
-                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => void resetArchivePrefs()}
+                className="mac-btn h-7 px-2.5 text-[11px] shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" strokeWidth={1.6} /> {t.kaelovunSettingsReset}
+              </button>
             </div>
-            <label className="flex items-center gap-2 shrink-0 cursor-pointer">
-              <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>write_sidecar</span>
-              <input
-                type="checkbox"
-                checked={archivePrefs.writeSidecar}
-                onChange={(e) => updateArchivePrefs({ writeSidecar: e.target.checked })}
+
+            <div
+              className="text-[11px] font-medium pt-2"
+              style={{ borderTop: "0.5px solid var(--mac-hairline)", color: "var(--evoury-text-dim)" }}
+            >
+              {t.kaelovunSettingsBasic}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunEngine}</span>
+                <select
+                  value={archivePrefs.engine}
+                  onChange={(e) => updateArchivePrefs({ engine: e.target.value as UnifiedArchivePrefs["engine"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="adobe">{t.kaelovunEngineAdobe}</option>
+                  <option value="affinity">{t.kaelovunEngineAffinity}</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunTargetFormat}</span>
+                <select
+                  value={archivePrefs.format}
+                  onChange={(e) => updateArchivePrefs({ format: e.target.value as UnifiedArchivePrefs["format"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="smallest">{t.dupsSmallest}</option>
+                  <option value="7z">7z</option>
+                  <option value="rar">RAR</option>
+                  <option value="zip">ZIP</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunCompression}</span>
+                <select
+                  value={archivePrefs.level}
+                  onChange={(e) => updateArchivePrefs({ level: e.target.value as UnifiedArchivePrefs["level"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="best">{t.kaelovunLevelBest}</option>
+                  <option value="normal">{t.kaelovunLevelNormal}</option>
+                  <option value="fast">{t.kaelovunLevelFast}</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunVerification}</span>
+                <select
+                  value={archivePrefs.verify}
+                  onChange={(e) => updateArchivePrefs({ verify: e.target.value as UnifiedArchivePrefs["verify"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="paranoid">{t.kaelovunVerifyParanoid}</option>
+                  <option value="standard">{t.kaelovunVerifyStandard}</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunAfterConvert}</span>
+                <select
+                  value={archivePrefs.afterConvert}
+                  onChange={(e) => updateArchivePrefs({ afterConvert: e.target.value as UnifiedArchivePrefs["afterConvert"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="keep">{t.kaelovunAfterKeep}</option>
+                  <option value="recycle">{t.kaelovunAfterRecycle}</option>
+                </select>
+              </label>
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunNamingMode}</span>
+                <select
+                  value={archivePrefs.namingMode}
+                  onChange={(e) => updateArchivePrefs({ namingMode: e.target.value as UnifiedArchivePrefs["namingMode"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="manual">{t.kaelovunNamingManual}</option>
+                  <option value="automation">{t.kaelovunNamingAutomation}</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
+              {(
+                [
+                  ["writeSidecar", t.kaelovunWriteSidecar],
+                  ["interactiveNaming", t.kaelovunInteractiveNaming],
+                  ["autoWatchInbox", t.kaelovunAutoWatch],
+                  ["exportPreviews", t.kaelovunExportPreviews],
+                  ["storePrecompressed", t.kaelovunStorePrecompressed],
+                  ["test", t.kaelovunTestArchive],
+                  ["keepOriginalOnConvert", t.kaelovunKeepOriginal],
+                  ["noCleanup", t.kaelovunNoCleanup],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 cursor-pointer" style={{ color: "var(--evoury-text)" }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(archivePrefs[key])}
+                    onChange={(e) => updateArchivePrefs({ [key]: e.target.checked } as Partial<UnifiedArchivePrefs>)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+
+            <div
+              className="text-[11px] font-medium pt-2"
+              style={{ borderTop: "0.5px solid var(--mac-hairline)", color: "var(--evoury-text-dim)" }}
+            >
+              {t.kaelovunSettingsAdvanced}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="min-w-0 space-y-1">
+                <span className="text-[11px]" style={{ color: "var(--evoury-text-dim)" }}>{t.kaelovunSolid}</span>
+                <select
+                  value={archivePrefs.solid}
+                  onChange={(e) => updateArchivePrefs({ solid: e.target.value as UnifiedArchivePrefs["solid"] })}
+                  className="mac-input w-full min-w-0 px-2"
+                >
+                  <option value="solid">{t.kaelovunSolidSolid}</option>
+                  <option value="type">{t.kaelovunSolidType}</option>
+                  <option value="off">{t.kaelovunSolidOff}</option>
+                </select>
+              </label>
+              <ArchiveNumberField
+                label={t.kaelovunDictMb}
+                value={archivePrefs.dictMb}
+                min={1}
+                max={1024}
+                onCommit={(dictMb) => updateArchivePrefs({ dictMb })}
               />
-            </label>
+              <ArchiveNumberField
+                label={t.kaelovunRecoveryPct}
+                value={archivePrefs.recoveryPct}
+                min={0}
+                max={10}
+                onCommit={(recoveryPct) => updateArchivePrefs({ recoveryPct })}
+              />
+              <ArchiveNumberField
+                label={t.kaelovunThreads}
+                value={archivePrefs.threads}
+                min={0}
+                max={64}
+                onCommit={(threads) => updateArchivePrefs({ threads })}
+              />
+              <ArchiveNumberField
+                label={t.kaelovunMaxExtractGb}
+                value={archivePrefs.maxExtractGb}
+                min={0.01}
+                max={100000}
+                step={0.1}
+                onCommit={(maxExtractGb) => updateArchivePrefs({ maxExtractGb })}
+              />
+              <ArchiveNumberField
+                label={t.kaelovunMaxRatio}
+                value={archivePrefs.maxRatio}
+                min={2}
+                max={1000000}
+                onCommit={(maxRatio) => updateArchivePrefs({ maxRatio })}
+              />
+              <ArchiveNumberField
+                label={t.kaelovunRatioFloorMb}
+                value={archivePrefs.ratioFloorMb}
+                min={1}
+                max={1000000}
+                onCommit={(ratioFloorMb) => updateArchivePrefs({ ratioFloorMb })}
+              />
+              <ArchiveNumberField
+                label={t.kaelovunMaxFiles}
+                value={archivePrefs.maxFiles}
+                min={1}
+                max={100000000}
+                onCommit={(maxFiles) => updateArchivePrefs({ maxFiles })}
+              />
+              <ArchiveTextField
+                label={t.kaelovunSevenzipPath}
+                value={archivePrefs.sevenzipPath}
+                placeholder={t.kaelovunSevenzipPlaceholder}
+                onCommit={(sevenzipPath) => updateArchivePrefs({ sevenzipPath })}
+              />
+              <ArchiveTextField
+                label={t.kaelovunWorkspacePath}
+                value={archivePrefs.workspacePath}
+                placeholder={t.kaelovunWorkspacePlaceholder}
+                onCommit={(workspacePath) => updateArchivePrefs({ workspacePath })}
+              />
+            </div>
           </div>
         </section>
 

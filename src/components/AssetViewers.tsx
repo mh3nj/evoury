@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Grid,
   Image as ImageIcon,
+  Layers,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -18,7 +19,7 @@ import {
   X,
   Box,
 } from "lucide-react";
-import { formatBytes } from "../lib/catalog-logic";
+import { formatBytes, sortStackMembers } from "../lib/catalog-logic";
 import { getStrings } from "../lib/i18n";
 import { previewSrc } from "../lib/preview-url";
 import { useEvouryStore } from "../store/useEvouryStore";
@@ -568,8 +569,17 @@ export function AssetViewerModal({
               : "image");
 
   const language = useEvouryStore((s) => s.language);
+  const assets = useEvouryStore((s) => s.assets);
+  const openArchive = useEvouryStore((s) => s.openArchive);
+  const openStackArchives = useEvouryStore((s) => s.openStackArchives);
+  const openCompare = useEvouryStore((s) => s.openCompare);
+  const openViewer = useEvouryStore((s) => s.openViewer);
   const t = getStrings(language);
   const [tab, setTab] = useState<ViewerKind>(defaultTab);
+  const stackMembers = asset.stackKey
+    ? sortStackMembers(assets.filter((a) => !a.trashed && a.stackKey === asset.stackKey))
+    : [];
+  const stackSiblings = stackMembers.filter((a) => a.id !== asset.id);
 
   const tabs: { id: ViewerKind; label: string; icon: React.ReactNode }[] = [
     { id: "image", label: t.viewerPreview, icon: <ImageIcon className="w-3.5 h-3.5" /> },
@@ -609,6 +619,23 @@ export function AssetViewerModal({
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void openArchive(asset.id)}
+              title={`${t.openArchive}: ${asset.archivePath}`}
+              className="mac-btn"
+            >
+              <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.6} /> {t.openArchive}
+            </button>
+            {stackSiblings.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openCompare(asset.id, stackSiblings[0].id)}
+                className="mac-btn-primary"
+              >
+                <Layers className="w-3.5 h-3.5" strokeWidth={1.6} /> {t.compareWith} {stackSiblings[0].versionLabel ?? stackSiblings[0].name}
+              </button>
+            )}
             <button type="button" onClick={onVerify} className="mac-btn">
               <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.6} /> {t.viewerVerify}
             </button>
@@ -650,6 +677,79 @@ export function AssetViewerModal({
             })}
           </div>
         </div>
+
+        {stackMembers.length > 1 && (
+          <div
+            className="flex items-center gap-2.5 px-5 py-2 shrink-0 overflow-x-auto"
+            style={{
+              borderBottom: "0.5px solid var(--mac-hairline)",
+              background: "color-mix(in srgb, var(--evoury-bg) 72%, var(--evoury-surface))",
+            }}
+          >
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide shrink-0"
+              style={{ color: "var(--evoury-text-dim)" }}
+            >
+              <Layers className="w-3.5 h-3.5" strokeWidth={1.7} /> {t.versionStack}
+            </span>
+            <div className="flex items-center gap-1.5" role="group" aria-label={t.versionStack}>
+              {stackMembers.map((m, idx) => {
+                const activeAlt = m.id === asset.id;
+                return (
+                  <div
+                    key={m.id}
+                    className="inline-flex items-center rounded-[6px] overflow-hidden shrink-0"
+                    style={{
+                      background: activeAlt ? "var(--evoury-accent-glow)" : "var(--mac-segment-track)",
+                      boxShadow: activeAlt ? "inset 0 0 0 1px var(--evoury-accent)" : "var(--mac-edge-ring)",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!activeAlt) openViewer(m.id, tab);
+                      }}
+                      title={m.name}
+                      aria-label={`${t.slideWord} ${idx + 1}: ${m.name}`}
+                      aria-pressed={activeAlt}
+                      className="inline-flex items-center gap-1.5 ps-1 pe-2 h-7 text-[11px] font-medium cursor-pointer"
+                      style={{ color: activeAlt ? "var(--evoury-text)" : "var(--evoury-text-dim)" }}
+                    >
+                      <AssetPreview
+                        asset={m}
+                        useThumb
+                        alt={m.name}
+                        className="w-6 h-4 rounded-[3px] object-cover shrink-0"
+                        iconClassName="w-3 h-3"
+                      />
+                      <span className="max-w-[110px] truncate">
+                        {m.versionLabel ?? `${t.slideWord} ${idx + 1}`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void openArchive(m.id)}
+                      title={`${t.openArchive}: ${m.name}`}
+                      aria-label={`${t.openArchive}: ${m.name}`}
+                      className="w-6 h-7 inline-flex items-center justify-center cursor-pointer"
+                      style={{ color: "var(--evoury-accent)" }}
+                    >
+                      <FolderOpen className="w-3 h-3" strokeWidth={1.7} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => void openStackArchives(asset.id)}
+              title={t.openAllStackArchives}
+              className="mac-btn h-7 px-2.5 text-[11px] shrink-0 ms-auto"
+            >
+              <FolderOpen className="w-3 h-3" strokeWidth={1.6} /> {t.openAllArchives}
+            </button>
+          </div>
+        )}
 
         <div className="flex-1 overflow-auto p-5" style={{ background: "var(--evoury-bg)" }}>
           {tab === "image" && (
