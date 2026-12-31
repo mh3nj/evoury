@@ -192,11 +192,32 @@ jobs:
       - name: Build native installers
         run: cargo tauri build --bundles "${{ matrix.bundles }}"
 
+      - name: Stage installer packages only
+        shell: bash
+        run: |
+          mkdir -p release-installers
+          case "$RUNNER_OS" in
+            Linux)
+              find target/release/bundle -type f \( -iname '*.appimage' -o -iname '*.deb' -o -iname '*.rpm' \) -exec cp {} release-installers/ \;
+              ;;
+            Windows)
+              find target/release/bundle -type f \( -iname '*.msi' -o -iname '*.exe' \) -exec cp {} release-installers/ \;
+              ;;
+            macOS)
+              find target/release/bundle -type f -iname '*.dmg' -exec cp {} release-installers/ \;
+              ;;
+            *)
+              echo "Unsupported runner: $RUNNER_OS" >&2
+              exit 1
+              ;;
+          esac
+          test -n "$(find release-installers -maxdepth 1 -type f -print -quit)"
+
       - name: Upload installers for release
         uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.label }}
-          path: target/release/bundle/**/*
+          path: release-installers/
           if-no-files-found: error
           retention-days: 7
 
@@ -218,9 +239,9 @@ jobs:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          test -n "$(find release-assets -type f -print -quit)"
-          find release-assets -type f -print0 | sort -z | xargs -0 sha256sum > release-assets/SHA256SUMS.txt
+          test -n "$(find release-assets -maxdepth 1 -type f -print -quit)"
+          find release-assets -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > release-assets/SHA256SUMS.txt
           while IFS= read -r -d '' asset; do
             gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
-          done < <(find release-assets -type f -print0 | sort -z)
+          done < <(find release-assets -maxdepth 1 -type f -print0 | sort -z)
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
