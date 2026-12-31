@@ -39,7 +39,7 @@ jobs:
             cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
           ## Evoury $TAG
 
-          Evoury is an offline-first desktop workspace for organizing creative assets, exploring archives, and preserving project context. This release packages the source at the existing `$TAG` tag; it does not create or move a tag.
+          Evoury is an offline-first desktop workspace for organizing creative assets, exploring archives, and preserving project context. This release packages the source at the existing $TAG tag; it does not create or move a tag.
 
           ### Highlights
 
@@ -55,7 +55,7 @@ jobs:
           - **macOS:** DMG installers for Intel and Apple Silicon.
           - **Linux x64:** AppImage, DEB, and RPM packages.
 
-          `SHA256SUMS.txt` contains SHA-256 checksums for all installer files. Linux packages may require GTK and WebKitGTK runtime libraries provided by the distribution.
+          SHA256SUMS.txt contains SHA-256 checksums for all installer files. Linux packages may require GTK and WebKitGTK runtime libraries provided by the distribution.
 
           ### Installation notes
 
