@@ -7,50 +7,116 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build and publish (defaults to v0.2.0)"
-        required: false
-        default: "v0.2.0"
+        description: "Existing release tag to package"
+        required: true
+        default: "v2.2.2"
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; preserving its current notes and draft state."
+          else
+            cat > "$RUNNER_TEMP/release-notes.md" <<NOTES
+          ## Evoury $TAG
+
+          Evoury is an offline-first desktop workspace for organizing creative assets, exploring archives, and preserving project context. This release packages the source at the existing `$TAG` tag; it does not create or move a tag.
+
+          ### Highlights
+
+          - Browse and search creative files and archive contents without unpacking entire libraries.
+          - Organize related work with version stacks, similarity suggestions, duplicate detection, and visual comparison.
+          - Find assets by extracted color palettes and perceptual color matching.
+          - Process, convert, and verify archives with the integrated Kaelovun plugin.
+          - Use six built-in creative engines, the Evoury CLI and MCP integrations, and English, Farsi (RTL), or German interface localization.
+
+          ### Downloads
+
+          - **Windows x64:** MSI and NSIS installers.
+          - **macOS:** DMG installers for Intel and Apple Silicon.
+          - **Linux x64:** AppImage, DEB, and RPM packages.
+
+          `SHA256SUMS.txt` contains SHA-256 checksums for all installer files. Linux packages may require GTK and WebKitGTK runtime libraries provided by the distribution.
+
+          ### Installation notes
+
+          Installers are not code-signed or notarized. Windows SmartScreen or macOS Gatekeeper may display a warning.
+
+          ### License
+
+          Evoury and its bundled Kaelovun plugin are distributed under the **PolyForm Noncommercial License 1.0.0**. Commercial use requires a separate license from the copyright holder.
+          NOTES
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --draft \
+              --title "Evoury $TAG" \
+              --notes-file "$RUNNER_TEMP/release-notes.md"
+          fi
+
   build:
-    name: Build (${{ matrix.os }})
+    name: Build (${{ matrix.label }})
+    needs: prepare
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04
+            label: Linux-x64
+            bundles: appimage,deb,rpm
           - os: windows-latest
+            label: Windows-x64
+            bundles: msi,nsis
           - os: macos-latest
-            # GitHub's arm64 macOS pool intermittently leaves jobs queued and
-            # then cancels them without running a step (runner_id 0). Keep the
-            # Apple Silicon build, but let the Intel one below be the leg that
-            # guarantees macOS artifacts instead of failing the whole release.
-            experimental: true
+            label: macOS-arm64
+            bundles: dmg
           - os: macos-15-intel
-
-    continue-on-error: ${{ matrix.experimental == true }}
+            label: macOS-x64
+            bundles: dmg
 
     steps:
-      - name: Checkout
+      - name: Checkout release source
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
 
       - name: Install Linux system dependencies
         if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libwebkit2gtk-4.0-dev \
-            libgtk-3-dev \
+            build-essential \
+            file \
             libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            rpm \
+            wget
 
-      # Same pinned toolchain as CI, so the shipped binaries match the
-      # binaries that were checked.
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
@@ -63,32 +129,98 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-release-
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-release-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Install Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 10
+          cache: npm
 
       - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
+        run: npm ci
 
-      - name: Build and publish
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test frontend
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          npm test
+          npm run build
+
+      - name: Install Python
+        uses: actions/setup-python@v5
         with:
-          tagName: ${{ github.event.inputs.tag || github.ref_name }}
-          releaseName: "Evoury ${{ github.event.inputs.tag || github.ref_name }}"
-          # No releaseBody: the notes (with the logo) are curated on the
-          # release itself, and re-running this workflow must not replace them.
-          releaseDraft: false
-          prerelease: false
+          python-version: "3.11"
+
+      - name: Install Kaelovun packaging dependencies
+        shell: bash
+        working-directory: plugins/kaelovun
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "Pillow>=10.0.0" pillow-avif-plugin patool Send2Trash tkinterdnd2 pytest PyInstaller==6.22.3
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -m pip install pywin32
+          fi
+
+      - name: Build Kaelovun sidecar
+        shell: bash
+        working-directory: plugins/kaelovun
+        run: |
+          cp config.example.py config.py
+          python cli.py --help >/dev/null
+          python -m PyInstaller Kaelovun.spec --noconfirm --clean
+
+          target_triple="$(rustc -vV | sed -n 's/^host: //p')"
+          sidecar_suffix=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            sidecar_suffix=".exe"
+          fi
+
+          mkdir -p ../../src-tauri/binaries
+          cp "dist/kaelovun-cli${sidecar_suffix}" "../../src-tauri/binaries/kaelovun-cli-${target_triple}${sidecar_suffix}"
+          "dist/kaelovun-cli${sidecar_suffix}" --help >/dev/null
+
+      - name: Test Rust workspace
+        if: matrix.os == 'windows-latest'
+        run: cargo test --workspace --locked
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2.0.0" --locked
+
+      - name: Build native installers
+        run: cargo tauri build --bundles "${{ matrix.bundles }}"
+
+      - name: Upload installers for release
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.label }}
+          path: target/release/bundle/**/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish installers
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload installers and checksums to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -n "$(find release-assets -type f -print -quit)"
+          find release-assets -type f -print0 | sort -z | xargs -0 sha256sum > release-assets/SHA256SUMS.txt
+          while IFS= read -r -d '' asset; do
+            gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+          done < <(find release-assets -type f -print0 | sort -z)
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

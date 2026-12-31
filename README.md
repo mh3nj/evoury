@@ -1,8 +1,8 @@
-![Evoury v2.0.0 banner](docs/banner.webp)
+![Evoury banner](docs/banner.webp)
 
-# Evoury v2.0.0
+# Evoury
 
-[![Version](https://img.shields.io/badge/version-2.0.0-blue)](https://github.com/mh3nj/evoury/releases)
+[![Release](https://img.shields.io/badge/release-v2.2.2-blue)](https://github.com/mh3nj/evoury/releases/tag/v2.2.2)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-orange)](LICENSE)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB)](https://v2.tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-workspace-000000)](Cargo.toml)
@@ -10,9 +10,9 @@
 
 Evoury is an offline-first desktop creative asset manager for design archives. It catalogs archive files, images, fonts, 3D models, code, and documents from folders you register, reads `.kaelovun.json` manifests, and stores tags, notes, collections, version stacks, and license data in a local SQLite database.
 
-Kaelovun v2.0.0 runs beside Evoury as the archive processing sidecar. Six peer engines cover color grading, typography, 3D inspection, rights clearance, delivery packaging, and local semantic lookup.
+Kaelovun is integrated as Evoury's archive-processing plugin. Six peer engines cover color grading, typography, 3D inspection, rights clearance, delivery packaging, and local semantic lookup.
 
-![Evoury v2.0.0 library workspace](docs/screenshots/library.webp)
+![Evoury library workspace](docs/screenshots/library.webp)
 
 ## Screenshots
 
@@ -30,12 +30,20 @@ Palette extraction is configured in Settings:
 
 ![Color palettes and visual indexing settings](docs/screenshots/palette-indexing.webp)
 
+## Demo
+
+A product walkthrough video is coming soon.
+
+## Downloads
+
+Installers for Windows, macOS, and Linux are published on the [v2.2.2 release page](https://github.com/mh3nj/evoury/releases/tag/v2.2.2). Downloads include Windows MSI and NSIS installers, macOS DMG packages for Intel and Apple Silicon, and Linux AppImage, DEB, and RPM packages. Verify downloads with the accompanying `SHA256SUMS.txt`.
+
 ## Features
 
 - **Library indexing.** Register folders in Settings and scan one library or all libraries. Evoury catalogs archives (`.7z`, `.zip`, `.rar`, `.tar`, `.tgz`), images, fonts, 3D files, code, and documents. It pairs Kaelovun previews and thumbnails, reads embedded manifests, and skips `_Inbox`, hidden files, and partial outputs. Desktop mode stores the catalog in SQLite with FTS5 search.
 - **Version stacks and linking.** Auto-stack and similar-version suggestions combine CRC signatures, 64-bit difference hashes, CIE76 Lab palette distance, and version-aware name matching. Link versions from the searchable Inspector combobox or by dragging one card onto another. Compare stacked versions with split, side-by-side, and difference overlay modes.
 - **Palette extraction and color search.** Background thumbnail analysis extracts dominant colors and a 64-bit difference hash. Search by preset, custom, or library colors with a CIE76 Delta-E tolerance, or use the search operator directly, for example `color:#A66544~30`.
-- **Kaelovun v2.0.0 processing.** The bundled Python sidecar inspects, previews, packages, converts, and verifies creative assets. It emits NDJSON progress events, pauses for interactive naming over stdin, and writes hybrid `.kaelovun.json` sidecars by default. The standalone `Kaelovun.exe` GUI is available from the Kaelovun workspace.
+- **Kaelovun processing.** The bundled Python plugin inspects, previews, packages, converts, and verifies creative assets. It emits NDJSON progress events, pauses for interactive naming over stdin, and writes hybrid `.kaelovun.json` sidecars by default.
 - **Six peer engines.** LookForge handles `.cube` LUTs and CMYK gamut checks. TypeVault parses SFNT fonts and reports license conflicts. OrbitRender inspects `.obj`, `.gltf`, and `.glb` models. RightsGuard builds license clearance matrices. ShipPack prepares delivery bundles. MindIndex searches colors and asset metadata by concept.
 - **Assistant, CLI, and MCP.** The AI Assistant connects to local providers on loopback or cloud providers through an allowlisted proxy. The same 18 tools are available to the Node.js CLI (`cli/evoury-cli.mjs`), the stdio MCP server (`mcp/evoury-mcp.mjs`), and the native Rust binaries in `crates/atlas-cli` and `crates/atlas-mcp`.
 - **Three languages.** English, Farsi with right-to-left layout, and German cover the interface, including validation messages and pagination.
@@ -56,7 +64,7 @@ Palette extraction is configured in Settings:
 │   └── atlas-mcp/             # Native evoury-mcp stdio server (18 tools)
 ├── src-tauri/                 # Tauri v2 host, 54 IPC commands, tray, autostart, AI proxy
 ├── plugins/
-│   ├── kaelovun/              # Kaelovun v2.0.0 Python sidecar and desktop GUI
+│   ├── kaelovun/              # Integrated Kaelovun Python plugin
 │   └── manifests/             # Manifests for Kaelovun and the six peer engines
 ├── src/                       # React 19, TypeScript, and Tailwind CSS v4 frontend
 ├── docs/                      # Architecture, CLI and MCP reference, engines, case studies, screenshots
@@ -85,7 +93,6 @@ npm install
 cd plugins/kaelovun
 copy config.example.py config.py
 python -m pip install -r requirements-dev.txt
-python -m pip install pyinstaller
 python -m pytest tests -q
 python -m PyInstaller Kaelovun.spec --noconfirm --clean
 copy dist\kaelovun-cli.exe ..\..\src-tauri\binaries\kaelovun-cli-x86_64-pc-windows-msvc.exe
@@ -99,11 +106,17 @@ cargo test --workspace
 cargo tauri build --bundles msi,nsis
 ```
 
-On Windows the installers are written to:
+Installers are written under `target/release/bundle/`. Run the matching command for your operating system:
 
-```text
-target/release/bundle/msi/Evoury_2.0.0_x64_en-US.msi
-target/release/bundle/nsis/Evoury_2.0.0_x64-setup.exe
+```bash
+# Windows
+cargo tauri build --bundles msi,nsis
+
+# macOS
+cargo tauri build --bundles dmg
+
+# Linux
+cargo tauri build --bundles appimage,deb,rpm
 ```
 
 ### First Run
@@ -162,7 +175,7 @@ The Node test suite covers domain logic, version linking and similarity, palette
 - [Studio Case Study](docs/case-studies/studio-evoury-kaelovun.md)
 - [Changelog](CHANGELOG.md)
 
-Built Windows installers are in `installer/out`: `Evoury_2.0.0_x64_en-US.msi` and `Evoury_2.0.0_x64-setup.exe`. See [docs/kaelovun-installers.md](docs/kaelovun-installers.md) for rebuild steps and the Kaelovun shim fix notes.
+Download the latest published installers from the [GitHub Releases page](https://github.com/mh3nj/evoury/releases). For local packaging details, see [docs/kaelovun-installers.md](docs/kaelovun-installers.md).
 
 ## Contributing and Security
 
@@ -170,7 +183,7 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before openin
 
 ## License
 
-Evoury v2.0.0 and the bundled Kaelovun plugin are licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Noncommercial use, personal projects, study, and use by noncommercial organizations are permitted. Commercial use requires a separate license from the copyright holder.
+Evoury and the bundled Kaelovun plugin are licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE). Noncommercial use, personal projects, study, and use by noncommercial organizations are permitted. Commercial use requires a separate license from the copyright holder.
 
 ## Credits
 

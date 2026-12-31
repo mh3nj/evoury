@@ -1,4 +1,4 @@
-pywin32
+pywin32; sys_platform == "win32"
 Pillow>=10.0.0
 pillow-avif-plugin
 patool
