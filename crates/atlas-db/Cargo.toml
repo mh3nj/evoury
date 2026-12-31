@@ -1,5 +1,6 @@
 [package]
 name = "atlas-db"
+<<<<<<< HEAD
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +14,15 @@ serde_json.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
 uuid.workspace = true
+=======
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rusqlite = { version = "0.31", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+atlas-core = { path = "../atlas-core" }
+>>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627

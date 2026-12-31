@@ -1,4 +1,5 @@
 [workspace]
+<<<<<<< HEAD
 resolver = "2"
 members = [
     "crates/atlas-core",
@@ -48,3 +49,55 @@ atlas-events = { path = "crates/atlas-events" }
 atlas-db = { path = "crates/atlas-db" }
 atlas-plugins = { path = "crates/atlas-plugins" }
 atlas-mcp = { path = "crates/atlas-mcp" }
+=======
+members = [
+    "src-tauri",
+    "crates/atlas-core",
+    "crates/atlas-events",
+    "crates/atlas-scanner",
+    "crates/atlas-library",
+    "crates/atlas-metadata",
+    "crates/atlas-search",
+    "crates/atlas-preview",
+    "crates/atlas-health",
+    "crates/atlas-duplicate",
+    "crates/atlas-catalog",
+    "crates/atlas-basket",
+    "crates/atlas-backup",
+    "crates/atlas-links",
+    "crates/atlas-preferences",
+    "crates/atlas-power",
+    "crates/atlas-collection",
+    "crates/atlas-indexer",
+    "crates/atlas-cache",
+    "crates/atlas-command",
+    "crates/atlas-workspace",
+    "crates/atlas-import",
+    "crates/atlas-scheduler",
+    "crates/atlas-registry",
+    "crates/atlas-worker",
+    "crates/atlas-haystack",
+    "crates/atlas-layout",
+    "crates/atlas-workstation",
+    "crates/atlas-profiles",
+    "crates/atlas-selection",
+    "crates/atlas-navigation",
+    "crates/atlas-keyboard",
+    "crates/atlas-animation",
+    "crates/atlas-viewer",
+    "crates/atlas-compare",
+    "crates/atlas-gpu",
+    "crates/atlas-color",
+    "crates/atlas-history",
+    "crates/atlas-project",
+    "crates/atlas-undo",
+    "crates/atlas-batch",
+    "crates/atlas-pipeline",
+    "crates/atlas-macro",
+    "crates/atlas-notification",
+    "crates/atlas-db",
+    "crates/atlas-plugin",
+    "crates/atlas-diagnostics",
+]
+resolver = "2"
+>>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627

@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+<<<<<<< HEAD
 
 # Frontend build output, caches, and generated files
 dist/
@@ -117,3 +118,67 @@ plugins/kaelovun/**/*.py[cod]
 *.zip
 *.7z
 *.rar
+=======
+.pnpm-store/
+
+# Build output
+dist/
+dist-ssr/
+target/
+*.local
+
+# Rust
+*.rlib
+*.rmeta
+*.d
+*.o
+*.so
+*.dylib
+*.dll
+
+# Tauri
+src-tauri/target/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*.swo
+*~
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Testing
+coverage/
+.nyc_output/
+
+# OS files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp
+>>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
