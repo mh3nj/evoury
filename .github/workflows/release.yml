@@ -198,13 +198,13 @@ jobs:
           mkdir -p release-installers
           case "$RUNNER_OS" in
             Linux)
-              find target/release/bundle -type f \( -iname '*.appimage' -o -iname '*.deb' -o -iname '*.rpm' \) -exec cp {} release-installers/ \;
+              find target/release/bundle -type f \( -iname 'Evoury*.appimage' -o -iname 'Evoury*.deb' -o -iname 'Evoury*.rpm' \) -exec cp {} release-installers/ \;
               ;;
             Windows)
-              find target/release/bundle -type f \( -iname '*.msi' -o -iname '*.exe' \) -exec cp {} release-installers/ \;
+              find target/release/bundle -type f \( -iname 'Evoury*.msi' -o -iname 'Evoury*.exe' \) -exec cp {} release-installers/ \;
               ;;
             macOS)
-              find target/release/bundle -type f -iname '*.dmg' -exec cp {} release-installers/ \;
+              find target/release/bundle -type f -iname 'Evoury*.dmg' -exec cp {} release-installers/ \;
               ;;
             *)
               echo "Unsupported runner: $RUNNER_OS" >&2
