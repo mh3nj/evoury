@@ -305,6 +305,28 @@ class TestGuiNaming:
             p._request_package_name(Job(a.path), pkg)
 
 
+class TestEngineFallback:
+    def test_affinity_failure_falls_back_to_photoshop_for_preview_and_processing(self, tmp_path):
+        p = make_processor(tmp_path)
+        p.config.ENGINE = "affinity"
+        psd = tmp_path / "poster.psd"
+        psd.write_bytes(b"psd")
+        p.affinity.open_file.side_effect = RuntimeError("Affinity MCP server not reachable")
+        p.preview.convert_to_avif.return_value = (tmp_path / "poster.avif", None, 1, 1)
+        asset = AssetFile(
+            psd, Path("poster.psd"), FileCategory.TRANSFORMABLE, "photoshop",
+        )
+        job = Job(psd)
+
+        p._generate_preview_for_file(asset, job)
+        p._process_transformable_file(asset, job)
+
+        p.photoshop.open_file.assert_called_with(psd)
+        p.photoshop.export_preview.assert_called_once()
+        p.photoshop.hide_layers.assert_called_once()
+        p.photoshop.save.assert_called_once()
+
+
 # ── publishing ───────────────────────────────────────────────
 
 @needs_7z

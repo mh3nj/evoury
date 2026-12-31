@@ -119,7 +119,9 @@ class ToolLocator:
         self.prefs = prefs
         self.base_dir = Path(base_dir) if base_dir else Path(__file__).resolve().parent.parent
         self._sevenzip = ...
+        self._sevenzip_list = ...
         self._rar = ...
+        self._rar_list = ...
 
     def _vendor_dirs(self) -> List[Path]:
         dirs = [self.base_dir / "vendor" / "7z", self.base_dir / "vendor", self.base_dir]
@@ -128,9 +130,7 @@ class ToolLocator:
             dirs += [exe_dir / "_internal" / "vendor" / "7z", exe_dir / "vendor" / "7z", exe_dir]
         return dirs
 
-    def sevenzip(self) -> Optional[Path]:
-        if self._sevenzip is not ...:
-            return self._sevenzip
+    def _sevenzip_candidates(self) -> List[Path]:
         candidates: List[Path] = []
         if self.prefs.sevenzip_path:
             candidates.append(Path(self.prefs.sevenzip_path))
@@ -149,12 +149,25 @@ class ToolLocator:
         found = shutil.which("7za")
         if found:
             candidates.append(Path(found))
-        self._sevenzip = _first_executable(candidates)
+        return _existing_executables(candidates)
+
+    def sevenzip_list(self) -> List[Path]:
+        """All usable 7-Zip executables, in preference order (shims resolved)."""
+        if self._sevenzip_list is ...:
+            self._sevenzip_list = self._sevenzip_candidates()
+        return list(self._sevenzip_list)
+
+    def sevenzip_fallbacks(self) -> List[Path]:
+        return self.sevenzip_list()[1:]
+
+    def sevenzip(self) -> Optional[Path]:
+        if self._sevenzip is not ...:
+            return self._sevenzip
+        found = self.sevenzip_list()
+        self._sevenzip = found[0] if found else None
         return self._sevenzip
 
-    def rar(self) -> Optional[Path]:
-        if self._rar is not ...:
-            return self._rar
+    def _rar_candidates(self) -> List[Path]:
         candidates: List[Path] = []
         for p in (self.prefs.rar_path, self.prefs.rar_gui_path):
             if p:
@@ -162,13 +175,35 @@ class ToolLocator:
         found = shutil.which("rar")
         if found:
             candidates.append(Path(found))
-        self._rar = _first_executable(candidates)
+        return _existing_executables(candidates)
+
+    def rar_list(self) -> List[Path]:
+        if self._rar_list is ...:
+            self._rar_list = self._rar_candidates()
+        return list(self._rar_list)
+
+    def rar_fallbacks(self) -> List[Path]:
+        return self.rar_list()[1:]
+
+    def rar(self) -> Optional[Path]:
+        if self._rar is not ...:
+            return self._rar
+        found = self.rar_list()
+        self._rar = found[0] if found else None
         return self._rar
 
 
 def _is_file(path: Path) -> bool:
     try:
         return Path(path).is_file()
+    except OSError:
+        return False
+
+
+def _is_shim(path: Path) -> bool:
+    """True when ``path`` has a sibling Scoop ``.shim`` metadata file."""
+    try:
+        return Path(path).with_suffix(".shim").is_file()
     except OSError:
         return False
 
@@ -182,37 +217,43 @@ def resolve_shim_target(path: Path) -> Optional[Path]:
     ``Shim: Could not create process``, so Kaelovun resolves the target and calls
     the real executable directly whenever possible.
     """
-    try:
-        candidate = Path(path)
-        shim = candidate.with_suffix(".shim")
-        if not shim.is_file():
+    candidate = Path(path)
+    for _ in range(4):  # follow chained shims, but never loop forever
+        try:
+            shim = candidate.with_suffix(".shim")
+            if not shim.is_file():
+                return None
+            text = shim.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
             return None
-        text = shim.read_text(encoding="utf-8-sig", errors="replace")
-    except OSError:
-        return None
-    target = None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith(("#", ";", "[")):
-            continue
-        key, sep, value = line.partition("=")
-        if not sep or key.strip().lower() != "path":
-            continue
-        value = value.strip().strip('"').strip("'").strip()
-        if value:
-            target = value
-            break
-    if not target:
-        return None
-    try:
-        resolved = Path(os.path.expandvars(os.path.expanduser(target)))
-        if not resolved.is_absolute():
-            resolved = shim.parent / resolved
-        if _is_file(resolved):
-            return resolved
-    except OSError:
-        return None
-    return None
+        target = None
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line or line.startswith(("#", ";", "[")):
+                continue
+            key, sep, value = line.partition("=")
+            if not sep or key.strip().lower() != "path":
+                continue
+            value = value.strip().strip('"').strip("'").strip()
+            if value:
+                target = value
+                break
+        if not target:
+            return None
+        try:
+            resolved = Path(os.path.expandvars(os.path.expanduser(target)))
+            if not resolved.is_absolute():
+                resolved = shim.parent / resolved
+            if not _is_file(resolved):
+                return None
+        except OSError:
+            return None
+        if os.path.normcase(str(resolved)) == os.path.normcase(str(candidate)):
+            return None
+        candidate = resolved
+        if not _is_shim(candidate):
+            return candidate
+    return candidate
 
 
 def _resolve_executable(path: Path) -> Path:
@@ -220,17 +261,27 @@ def _resolve_executable(path: Path) -> Path:
     return target if target is not None else Path(path)
 
 
-def _first_executable(candidates: Iterable[Path]) -> Optional[Path]:
+def _existing_executables(candidates: Iterable[Path]) -> List[Path]:
+    """Resolve shims, drop duplicates and broken shims, keep preference order."""
     seen = set()
+    found: List[Path] = []
     for candidate in candidates:
+        # A shim whose .shim points nowhere is a broken launcher: never use it.
+        if _is_shim(candidate) and resolve_shim_target(candidate) is None:
+            continue
         resolved = _resolve_executable(candidate)
         key = os.path.normcase(str(resolved))
         if key in seen:
             continue
         seen.add(key)
         if _is_file(resolved):
-            return resolved
-    return None
+            found.append(resolved)
+    return found
+
+
+def _first_executable(candidates: Iterable[Path]) -> Optional[Path]:
+    found = _existing_executables(candidates)
+    return found[0] if found else None
 
 
 # ──────────────────────────────────────────────────────────────
@@ -481,18 +532,22 @@ def parse_rar_lt(text: str) -> List[ArchiveEntry]:
 # ──────────────────────────────────────────────────────────────
 
 class SevenZip:
-    """Thin, strict wrapper around the 7z command line."""
+    """Thin, strict wrapper around the 7z command line (shim-failure safe)."""
 
-    def __init__(self, exe: Path):
+    def __init__(self, exe: Path, fallbacks: Iterable[Path] = ()):
         self.exe = Path(exe)
+        self.fallbacks = [Path(p) for p in fallbacks]
 
     def _argv(self, command: str, *switches: str, exe: Optional[Path] = None) -> list:
         return [str(exe or self.exe), command, "-y", "-sccUTF-8", *switches]
 
+    def _run(self, cmd: Sequence, on_retry: Optional[Callable[[], None]] = None, **kwargs) -> ToolResult:
+        return _run_with_exe_fallback(cmd, self.fallbacks, on_retry=on_retry, **kwargs)
+
     def list(self, archive: Path, password: Optional[str] = None,
              cancel: CancelCb = None) -> Tuple[dict, List[ArchiveEntry]]:
-        res = run_tool(self._argv("l", "-slt") + ["--", str(archive)],
-                       cancel=cancel, input_text=_pw(password))
+        res = self._run(self._argv("l", "-slt") + ["--", str(archive)],
+                        cancel=cancel, input_text=_pw(password))
         if res.returncode not in (0, 1):
             if _looks_like_password_problem(res.text):
                 raise PasswordRequired(f"Archive is password-protected: {Path(archive).name}")
@@ -506,8 +561,8 @@ class SevenZip:
 
     def test(self, archive: Path, password: Optional[str] = None,
              progress: ProgressCb = None, cancel: CancelCb = None) -> bool:
-        res = run_tool(self._argv("t", "-bsp1") + ["--", str(archive)],
-                       progress=progress, cancel=cancel, input_text=_pw(password))
+        res = self._run(self._argv("t", "-bsp1") + ["--", str(archive)],
+                        progress=progress, cancel=cancel, input_text=_pw(password))
         return res.returncode == 0
 
     def extract(self, archive: Path, dest: Path, password: Optional[str] = None,
@@ -522,8 +577,8 @@ class SevenZip:
             if exclude:
                 excl_file = _write_list_file(exclude)
                 switches += ["-scsUTF-8", f"-x@{excl_file}"]
-            res = run_tool(self._argv("x", *switches) + ["--", str(archive)],
-                           progress=progress, cancel=cancel, input_text=_pw(password))
+            res = self._run(self._argv("x", *switches) + ["--", str(archive)],
+                            progress=progress, cancel=cancel, input_text=_pw(password))
         finally:
             _remove_quietly(excl_file)
         if res.returncode != 0:
@@ -545,16 +600,9 @@ class SevenZip:
                 targets = [f"@{list_file}"]
             # No "--" here: it would stop 7z from treating @listfile as a list.
             # The output path is made absolute so it can't be mistaken for a switch.
-            args = [str(Path(output).absolute())] + targets
-            res = run_tool(self._argv("a", *switches) + args,
-                           cwd=work_dir, progress=progress, cancel=cancel)
-            if res.returncode != 0 and _is_shim_launch_failure(res):
-                target = resolve_shim_target(self.exe)
-                if target and os.path.normcase(str(target)) != os.path.normcase(str(self.exe)):
-                    # Start clean in case the failed shim left a partial archive behind.
-                    _unlink_quietly(output)
-                    res = run_tool(self._argv("a", *switches, exe=target) + args,
-                                   cwd=work_dir, progress=progress, cancel=cancel)
+            argv = self._argv("a", *switches) + [str(Path(output).absolute())] + list(targets)
+            res = self._run(argv, on_retry=lambda: _unlink_quietly(output),
+                            cwd=work_dir, progress=progress, cancel=cancel)
         finally:
             _remove_quietly(list_file)
         if res.returncode != 0:
@@ -574,11 +622,56 @@ def _tail(res: ToolResult, lines: int = 6) -> str:
 
 def _is_shim_launch_failure(res: ToolResult) -> bool:
     """True when a Scoop shim reported that it could not launch its target."""
-    text = (res.stderr or "") + "\n" + (res.stdout or "")
+    text = res.text if isinstance(res, ToolResult) else str(res)
     low = text.lower()
     return "shim:" in low and (
         "could not create process" in low or "could not determine if target" in low
+        or "could not start" in low
     )
+
+
+def _run_with_exe_fallback(
+    cmd: Sequence,
+    fallbacks: Iterable[Path] = (),
+    on_retry: Optional[Callable[[], None]] = None,
+    **kwargs,
+) -> ToolResult:
+    """Run a tool; retry with real/alternate executables if a shim fails to launch.
+
+    Scoop shims occasionally fail with ``Shim: Could not determine if target is a
+    GUI app`` / ``Shim: Could not create process`` when spawned from a headless
+    sidecar (especially under heavy load). Calling the resolved real executable
+    directly avoids the shim entirely. This is used for *every* archiver command
+    (list, test, extract, add), not just archive creation.
+    """
+    argv = [str(c) for c in cmd]
+    res = run_tool(argv, **kwargs)
+    if res.returncode == 0 or not _is_shim_launch_failure(res):
+        return res
+
+    tried = {os.path.normcase(argv[0])}
+    candidates: List[Path] = []
+    target = resolve_shim_target(Path(argv[0]))
+    if target:
+        candidates.append(target)
+    candidates.extend(fallbacks)
+
+    for candidate in candidates:
+        resolved = _resolve_executable(candidate)
+        key = os.path.normcase(str(resolved))
+        if key in tried or not _is_file(resolved):
+            continue
+        tried.add(key)
+        if on_retry:
+            try:
+                on_retry()
+            except Exception:
+                pass
+        retry = run_tool([str(resolved)] + argv[1:], **kwargs)
+        if retry.returncode == 0 or not _is_shim_launch_failure(retry):
+            return retry
+        res = retry
+    return res
 
 
 def _write_list_file(names: Iterable[str]) -> Path:
@@ -649,7 +742,8 @@ class SevenZipBackend(ArchiveBackend):
         args.append("-mmt=on" if not p.threads else f"-mmt={p.threads}")
         _unlink_quietly(output)
         try:
-            SevenZip(exe).add(output, work_dir, rel_files, args, progress, cancel)
+            SevenZip(exe, self.locator.sevenzip_fallbacks()).add(
+                output, work_dir, rel_files, args, progress, cancel)
         except BaseException:
             _unlink_quietly(output)
             raise
@@ -703,9 +797,9 @@ class RarBackend(ArchiveBackend):
             raise ToolError(f"RAR file not created: {Path(output).name}")
         return output
 
-    @staticmethod
-    def _run(argv, cwd, progress, cancel):
-        res = run_tool(argv, cwd=cwd, progress=progress, cancel=cancel)
+    def _run(self, argv, cwd, progress, cancel):
+        res = _run_with_exe_fallback(argv, self.locator.rar_fallbacks(),
+                                     cwd=cwd, progress=progress, cancel=cancel)
         if res.returncode != 0:
             raise ToolError(f"RAR failed (exit {res.returncode}): {_tail(res)}")
 
@@ -792,17 +886,32 @@ def list_entries(path: Path, locator: ToolLocator, password: Optional[str] = Non
         return _list_zip(path, password)
     if kind == "tar":
         return _list_tar(path)
+    errors: List[ToolError] = []
     exe = locator.sevenzip()
     if exe:
-        return SevenZip(exe).list(path, password, cancel)[1]
+        try:
+            return SevenZip(exe, locator.sevenzip_fallbacks()).list(path, password, cancel)[1]
+        except (Cancelled, PasswordRequired):
+            raise
+        except ToolError as exc:
+            errors.append(exc)
     rar = locator.rar()
     if rar and kind == "rar":
-        res = run_tool([str(rar), "lt", "-idc", "--", str(path)], cancel=cancel)
-        if res.returncode != 0:
+        try:
+            res = _run_with_exe_fallback(
+                [str(rar), "lt", "-idc", "--", str(path)],
+                locator.rar_fallbacks(), cancel=cancel)
+            if res.returncode == 0:
+                return parse_rar_lt(res.stdout)
             if _looks_like_password_problem(res.text):
                 raise PasswordRequired(f"Archive is password-protected: {path.name}")
-            raise ToolError(f"Rar.exe could not list {path.name}: {_tail(res)}")
-        return parse_rar_lt(res.stdout)
+            errors.append(ToolError(f"Rar.exe could not list {path.name}: {_tail(res)}"))
+        except (Cancelled, PasswordRequired):
+            raise
+        except ToolError as exc:
+            errors.append(exc)
+    if errors:
+        raise errors[0]
     raise ToolError("7-Zip is required to read this archive type and was not found. "
                     "Install 7-Zip or set its path in Settings > Archive.")
 
@@ -864,10 +973,18 @@ def test_archive(path: Path, locator: ToolLocator, password: Optional[str] = Non
             return False
     rar = locator.rar()
     if kind == "rar" and rar:
-        res = run_tool([str(rar), "t", "-idc", "-y", "--", str(path)],
-                       progress=progress, cancel=cancel)
-        return res.returncode == 0
+        try:
+            res = _run_with_exe_fallback(
+                [str(rar), "t", "-idc", "-y", "--", str(path)],
+                locator.rar_fallbacks(), progress=progress, cancel=cancel)
+            return res.returncode == 0
+        except Cancelled:
+            raise
+        except ToolError:
+            # Fall through to 7-Zip if Rar.exe cannot be launched (e.g. shim failure).
+            pass
     exe = locator.sevenzip()
     if exe:
-        return SevenZip(exe).test(path, password, progress, cancel)
+        return SevenZip(exe, locator.sevenzip_fallbacks()).test(
+            path, password, progress, cancel)
     raise ToolError("No tool available to test this archive (install 7-Zip).")

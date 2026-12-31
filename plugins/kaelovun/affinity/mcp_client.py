@@ -108,6 +108,7 @@ class MCPClient:
         self._session_responses = None
         self._session_stop = None
         self._session_reader = None
+        self._tools_cache = None
         if stop:
             stop.set()
 

@@ -353,6 +353,27 @@ class AssetProcessor:
             raise RuntimeError("InDesign controller not available")
         return None
 
+    def _controllers_for(self, ext: str):
+        """Primary controller plus Adobe fallback when Affinity becomes unavailable.
+
+        Affinity's MCP server can die during a self-launched recycle, while
+        Photoshop/Illustrator are installed on the same machine. Falling back
+        keeps a batch running instead of failing the package.
+        """
+        primary = self._controller_for(ext)
+        if primary is None:
+            return []
+        chain = [primary]
+        if primary is self.affinity and self.affinity is not None:
+            fallback = None
+            if ext == ".psd":
+                fallback = self.photoshop
+            elif ext in (".ai", ".eps"):
+                fallback = self.illustrator
+            if fallback is not None and fallback is not primary:
+                chain.append(fallback)
+        return chain
+
     # ──────────────────────────────────────────────
     # Packages
     # ──────────────────────────────────────────────
@@ -587,21 +608,36 @@ class AssetProcessor:
         """
         png = asset_file.path.with_suffix(".png")
         ext = asset_file.path.suffix.lower()
-        controller = self._controller_for(ext)
+        controllers = self._controllers_for(ext)
 
-        if controller is not None:
-            job.set_status(JobStatus.OPENING)
-            controller.open_file(asset_file.path)
-            exported = False
-            try:
-                job.set_status(JobStatus.EXPORTING_PREVIEW)
-                controller.export_preview(png)
-                exported = True
-            finally:
-                if keep_open and exported:
-                    self._kept_open = (controller, asset_file)
-                else:
-                    controller.close_document()
+        if controllers:
+            last_error = None
+            for i, controller in enumerate(controllers):
+                try:
+                    job.set_status(JobStatus.OPENING)
+                    controller.open_file(asset_file.path)
+                    exported = False
+                    try:
+                        job.set_status(JobStatus.EXPORTING_PREVIEW)
+                        controller.export_preview(png)
+                        exported = True
+                    finally:
+                        if keep_open and exported:
+                            self._kept_open = (controller, asset_file)
+                        else:
+                            controller.close_document()
+                    last_error = None
+                    break
+                except Exception as e:
+                    last_error = e
+                    if i + 1 < len(controllers):
+                        self.logger.warning(
+                            f"Preview via {type(controller).__name__} failed for "
+                            f"{asset_file.path.name} ({e}); retrying with Adobe.")
+                    else:
+                        raise
+            if last_error is not None:
+                raise last_error
         else:
             # For other formats, try to use PIL
             try:
@@ -670,19 +706,29 @@ class AssetProcessor:
     def _process_transformable_file(self, asset_file: AssetFile, job):
         """Process a single transformable file (hide layers, save)."""
         ext = asset_file.path.suffix.lower()
-        controller = self._controller_for(ext)
-        if controller is None:
+        controllers = self._controllers_for(ext)
+        if not controllers:
             raise RuntimeError(f"Unsupported format for processing: {ext}")
 
-        job.set_status(JobStatus.OPENING)
-        controller.open_file(asset_file.path)
-        try:
-            job.set_status(JobStatus.HIDING_LAYERS)
-            controller.hide_layers()
-            job.set_status(JobStatus.SAVING)
-            controller.save()
-        finally:
-            controller.close_document()
+        for i, controller in enumerate(controllers):
+            try:
+                job.set_status(JobStatus.OPENING)
+                controller.open_file(asset_file.path)
+                try:
+                    job.set_status(JobStatus.HIDING_LAYERS)
+                    controller.hide_layers()
+                    job.set_status(JobStatus.SAVING)
+                    controller.save()
+                finally:
+                    controller.close_document()
+                return
+            except Exception as e:
+                if i + 1 < len(controllers):
+                    self.logger.warning(
+                        f"Processing via {type(controller).__name__} failed for "
+                        f"{asset_file.path.name} ({e}); retrying with Adobe.")
+                else:
+                    raise
 
     # ──────────────────────────────────────────────
     # Archive creation / verification / publishing

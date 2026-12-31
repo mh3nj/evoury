@@ -1,6 +1,5 @@
 [package]
 name = "atlas-core"
-<<<<<<< HEAD
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,12 +15,3 @@ sha2.workspace = true
 crc32fast.workspace = true
 hex.workspace = true
 regex.workspace = true
-=======
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-serde = { version = "1", features = ["derive"] }
-uuid = { version = "1", features = ["v4", "v5", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627

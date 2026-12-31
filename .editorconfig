@@ -1,15 +1,8 @@
-<<<<<<< HEAD
-=======
-# EditorConfig helps maintain consistent coding styles
-# https://editorconfig.org
-
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
 root = true
 
 [*]
 charset = utf-8
 end_of_line = lf
-<<<<<<< HEAD
 insert_final_newline = true
 trim_trailing_whitespace = true
 indent_style = space
@@ -20,26 +13,9 @@ indent_size = 4
 
 [*.{bat,cmd,ps1}]
 end_of_line = crlf
-=======
-indent_style = space
-indent_size = 2
-insert_final_newline = true
-trim_trailing_whitespace = true
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
 
 [*.md]
 trim_trailing_whitespace = false
 
-<<<<<<< HEAD
 [*.{yml,yaml}]
 indent_size = 2
-=======
-[*.{rs,toml}]
-indent_size = 4
-
-[*.{js,jsx,ts,tsx,json,yml,yaml}]
-indent_size = 2
-
-[Makefile]
-indent_style = tab
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627

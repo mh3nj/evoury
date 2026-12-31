@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 //! Typed broadcast event bus bridging Rust workers, plugin sidecars, `_Inbox` watchers, and Tauri IPC.
 
 use serde::{Deserialize, Serialize};
@@ -63,9 +62,3 @@ impl EventBus {
         self.tx.subscribe()
     }
 }
-=======
-pub mod bus;
-pub mod event;
-pub use bus::EventBus;
-pub use event::AtlasEvent;
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627

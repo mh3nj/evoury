@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Evoury"
+           Language="1033"
+           Version="2.0.0"
+           Manufacturer="dahgan"
+           UpgradeCode="2a1d8d40-0676-5476-b6e3-ce6af0e95db0">
+    <Package Id="*"
+             Keywords="Installer"
+             InstallerVersion="450"
+             Languages="1033"
+             Compressed="yes"
+             InstallScope="perMachine"
+             SummaryCodepage="1252" />
+
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
+    <Media Id="1" Cabinet="evoury.cab" EmbedCab="yes" />
+
+    <Property Id="REINSTALLMODE" Value="amus" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
+    <SetProperty Id="ARPNOMODIFY" Value="1" After="InstallValidate" Sequence="execute" />
+
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="PrevNsisInstallDir" Root="HKCU" Key="Software\dahgan\Evoury" Type="raw" />
+      <RegistrySearch Id="PrevMsiInstallDir" Root="HKLM" Key="Software\dahgan\Evoury" Name="InstallDir" Type="raw" />
+    </Property>
+
+    <Icon Id="ProductIcon" SourceFile="$(var.Root)\src-tauri\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+
+    <Property Id="DESKTOPSHORTCUTEXISTS" Secure="yes">
+      <DirectorySearch Id="DesktopShortcutSearch" Path="[DesktopFolder]" Depth="0">
+        <FileSearch Id="DesktopShortcutFile" Name="Evoury.lnk" />
+      </DirectorySearch>
+    </Property>
+
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Evoury" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="AppExe"
+                  ExeCommand="" Return="asyncNoWait" />
+
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed
+      </Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2">1</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">1</Publish>
+    </UI>
+    <UIRef Id="WixUI_InstallDir" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder" Name="Desktop" />
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Evoury" />
+      </Directory>
+      <Directory Id="PerMachineDesktopFolder" Name="Desktop">
+        <Component Id="ApplicationShortcutDesktop" Guid="*">
+          <Condition>NOT WIX_UPGRADE_DETECTED OR DESKTOPSHORTCUTEXISTS</Condition>
+          <Shortcut Id="ApplicationDesktopShortcut" Name="Evoury" Description="Runs Evoury"
+                    Target="[!AppExe]" WorkingDirectory="INSTALLDIR" />
+          <RegistryValue Root="HKMU" Key="Software\dahgan\Evoury" Name="Desktop Shortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="PerMachineProgramMenuFolder" Name="Programs">
+        <Directory Id="ApplicationProgramsFolder" Name="Evoury" />
+      </Directory>
+    </Directory>
+    <SetDirectory Id="PerMachineDesktopFolder" Value="[DesktopFolder]" Sequence="both" />
+    <SetDirectory Id="PerMachineProgramMenuFolder" Value="[ProgramMenuFolder]" Sequence="both" />
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="RegistryEntries" Guid="*">
+        <RegistryKey Root="HKMU" Key="Software\dahgan\Evoury">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+
+      <Component Id="AppExeComponent" Guid="6dc17096-d71d-5698-a258-e3e7dd2dabf3" Win64="yes">
+        <File Id="AppExe" Source="$(var.Root)\target\release\evoury-desktop.exe"
+              Name="evoury-desktop.exe" KeyPath="yes" Checksum="yes" />
+      </Component>
+
+      <Component Id="KaelovunCliComponent" Guid="3e816394-33cd-4c46-9ca5-4f41001e71f4" Win64="yes">
+        <File Id="KaelovunCli" Source="$(var.Root)\src-tauri\binaries\kaelovun-cli-x86_64-pc-windows-msvc.exe"
+              Name="kaelovun-cli.exe" KeyPath="yes" />
+        <Environment Id="PATH" Name="PATH" Value="[INSTALLDIR]" Permanent="no" Part="last"
+                     Action="set" System="yes" />
+      </Component>
+
+      <Directory Id="UpdaterDir" Name="_up_">
+        <Directory Id="PluginsDir" Name="plugins">
+          <Directory Id="ManifestsDir" Name="manifests">
+            <Component Id="ManifestKaelovun" Guid="7f5c4158-d7c9-4251-af51-3d91886ed1ed" Win64="yes">
+              <File Id="ManifestKaelovunFile" Source="$(var.Root)\plugins\manifests\kaelovun.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestLookforge" Guid="65c853ab-aeea-4e77-b952-0d0e0e0805d5" Win64="yes">
+              <File Id="ManifestLookforgeFile" Source="$(var.Root)\plugins\manifests\lookforge.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestMindindex" Guid="2d077b65-bda1-4150-8bfc-175460c13a83" Win64="yes">
+              <File Id="ManifestMindindexFile" Source="$(var.Root)\plugins\manifests\mindindex.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestOrbitrender" Guid="94afadce-a81b-4f53-bf6a-844188e51fd4" Win64="yes">
+              <File Id="ManifestOrbitrenderFile" Source="$(var.Root)\plugins\manifests\orbitrender.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestRightsguard" Guid="fbf47970-21a5-4dba-97d6-d54c40ff47ca" Win64="yes">
+              <File Id="ManifestRightsguardFile" Source="$(var.Root)\plugins\manifests\rightsguard.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestShippack" Guid="69d46b0a-779a-4236-9378-bde843e9a4b2" Win64="yes">
+              <File Id="ManifestShippackFile" Source="$(var.Root)\plugins\manifests\shippack.json" KeyPath="yes" />
+            </Component>
+            <Component Id="ManifestTypevault" Guid="13b8a1c4-6f15-4d8e-9f7c-89d8c1d2e5f3" Win64="yes">
+              <File Id="ManifestTypevaultFile" Source="$(var.Root)\plugins\manifests\typevault.json" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+
+      <Component Id="CMP_UninstallShortcut" Guid="*">
+        <Shortcut Id="UninstallShortcut" Name="Uninstall Evoury" Description="Uninstalls Evoury"
+                  Target="[System64Folder]msiexec.exe" Arguments="/x [ProductCode]" />
+        <RemoveFolder Id="INSTALLDIR" On="uninstall" />
+        <RegistryValue Root="HKMU" Key="Software\dahgan\Evoury" Name="Uninstaller Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ApplicationProgramsFolder">
+      <Component Id="ApplicationShortcut" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut" Name="Evoury" Description="Runs Evoury"
+                  Target="[!AppExe]" Icon="ProductIcon" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="com.dahgan.evoury" />
+        </Shortcut>
+        <RemoveFolder Id="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKMU" Key="Software\dahgan\Evoury" Name="Start Menu Shortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainProgram" Title="Evoury" Level="1" ConfigurableDirectory="INSTALLDIR"
+             Absent="disallow" AllowAdvertise="no">
+      <ComponentRef Id="RegistryEntries" />
+      <ComponentRef Id="AppExeComponent" />
+      <ComponentRef Id="KaelovunCliComponent" />
+      <ComponentRef Id="ManifestKaelovun" />
+      <ComponentRef Id="ManifestLookforge" />
+      <ComponentRef Id="ManifestMindindex" />
+      <ComponentRef Id="ManifestOrbitrender" />
+      <ComponentRef Id="ManifestRightsguard" />
+      <ComponentRef Id="ManifestShippack" />
+      <ComponentRef Id="ManifestTypevault" />
+      <ComponentRef Id="CMP_UninstallShortcut" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="ApplicationShortcutDesktop" />
+    </Feature>
+
+    <Property Id="INSTALLED_WEBVIEW2_VERSION">
+      <RegistrySearch Id="Webview2SystemX64" Root="HKLM"
+                      Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+      <RegistrySearch Id="Webview2SystemX86" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+      <RegistrySearch Id="Webview2User" Root="HKCU"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+    </Property>
+    <CustomAction Id="DownloadAndInvokeBootstrapper" Directory="INSTALLDIR" Execute="deferred"
+                  ExeCommand='powershell.exe -NoProfile -w hidden -c "Invoke-WebRequest go.microsoft.com/fwlink/p/?LinkId=2124703 -OutFile $env:TEMP\webview2.exe; &amp; $env:TEMP\webview2.exe /silent /install"'
+                  Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="DownloadAndInvokeBootstrapper" Before="InstallFinalize">
+        <![CDATA[NOT(REMOVE OR INSTALLED_WEBVIEW2_VERSION)]]>
+      </Custom>
+      <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+    </InstallExecuteSequence>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
+  </Product>
+</Wix>

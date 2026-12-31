@@ -360,3 +360,55 @@ class TestScoopShimResolution:
             with pytest.raises(ToolError, match="7-Zip failed to create"):
                 SevenZip(shim_exe).add(out, work, ["a.txt"], ["-t7z"])
         assert calls == [str(shim_exe), str(target)]
+
+    def test_list_test_and_extract_retry_with_resolved_target(self, tmp_path):
+        shim_exe, target = self.make_shim(tmp_path)
+        archive = tmp_path / "x.rar"
+        archive.write_bytes(b"rar")
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append(argv[0])
+            if argv[0] == str(shim_exe):
+                return ToolResult(1, "", "Shim: Could not determine if target is a GUI app. "
+                                         "Assuming console. | Shim: Could not create process")
+            if argv[1] == "l":
+                return ToolResult(0, SLT_SAMPLE, "")
+            return ToolResult(0, "", "")
+
+        with patch("files.archive_backends.run_tool", fake_run):
+            z = SevenZip(shim_exe)
+            meta, entries = z.list(archive)
+            assert meta["Type"] == "7z" and len(entries) == 3
+            assert z.test(archive)
+            z.extract(archive, tmp_path / "out")
+            z.add(tmp_path / "out.7z", tmp_path, ["x.rar"], ["-t7z"])
+        assert calls == [str(shim_exe), str(target)] * 4
+
+    def test_broken_shim_is_skipped_in_favour_of_next_candidate(self, tmp_path):
+        shim_exe, _target = self.make_shim(tmp_path, target_exists=False)
+        good = tmp_path / "vendor" / "7z" / "7z.exe"
+        good.parent.mkdir(parents=True)
+        good.write_bytes(b"exe")
+        prefs = load_prefs(FakeConfig(tmp_path))
+        prefs.sevenzip_path = shim_exe
+        loc = ToolLocator(prefs, base_dir=tmp_path)
+        assert loc.sevenzip() == good
+
+    def test_list_entries_falls_back_to_rar_when_7z_fails(self, tmp_path):
+        archive = tmp_path / "x.rar"
+        archive.write_bytes(b"rar")
+        loc = ToolLocator(load_prefs(FakeConfig(tmp_path)))
+        loc._sevenzip = Path("7z.exe")
+        loc._sevenzip_list = [Path("7z.exe")]
+        loc._rar = Path("Rar.exe")
+        loc._rar_list = [Path("Rar.exe")]
+
+        def fake_run(argv, **kw):
+            if Path(argv[0]).name.lower() == "7z.exe":
+                return ToolResult(2, "", "ERROR: Cannot open the file as archive")
+            return ToolResult(0, RAR_LT_SAMPLE, "")
+
+        with patch("files.archive_backends.run_tool", fake_run):
+            entries = list_entries(archive, loc)
+        assert [e.path for e in entries] == ["some folder", "some folder/my file.psd", "sym"]

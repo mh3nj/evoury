@@ -14,7 +14,6 @@ Evoury is built with a modular, event-driven architecture that separates concern
 
 ---
 
-<<<<<<< HEAD
 1. **Presentation Layer (`src/`)**
    - Full-bleed macOS Sequoia shell with sidebar, toolbar, footer action strip, and right-side Inspector.
    - Complete localization for English (`ltr`), Farsi (`rtl`), and German (`ltr`) via `src/lib/i18n.ts` and logical CSS properties.
@@ -39,50 +38,12 @@ Evoury is built with a modular, event-driven architecture that separates concern
    - CLI modes: default `process`; `--convert-to 7z|rar|zip`; `--verify-only`; `--plan`; `--health`. Shared options: `--level fast|normal|best`, `--verify standard|paranoid`, `--engine adobe|affinity|auto`, `--write-sidecar` / `--no-sidecar`, `--interactive-name`.
    - Defaults `write_sidecar = true` so every archived package emits a `.kaelovun.json` manifest. The sidecar is a hybrid: original v1 fields (`schema: 1`, `tool: "Kaelovun"`, `created`, `archive`, `archive_bytes`, `name`, `format`, `source`, `preview`, `settings`, `files[]` with `path`, `size`, `category`, `crc32`) plus Evoury v2 fields (`schemaVersion: "2.0.0"`, `generator: "kaelovun-cli"`, `generatedAt`, `archiveName`, `archiveFormat`, `sizeBytes`, `crc32Root`, `sha256`, `entryCount`, `fontFiles`, `licenseFile`, `versionStack`, `contents[]` with `path`, `sizeBytes`, `isDir`, `category`, `crc32`).
    - Engine manifests for Kaelovun and all 6 peer engines live in `plugins/manifests/*.json`.
-=======
-## System Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      User Interface                         │
-│                    (React + TypeScript)                      │
-├─────────────────────────────────────────────────────────────┤
-│                     Tauri IPC Bridge                         │
-├─────────────────────────────────────────────────────────────┤
-│                      Service Layer                          │
-│  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐          │
-│  │ Scanner │ │ Preview │ │ Search  │ │ Health  │ ...       │
-│  └─────────┘ └─────────┘ └─────────┘ └─────────┘          │
-├─────────────────────────────────────────────────────────────┤
-│                       Event Bus                             │
-│              (Publish/Subscribe System)                      │
-├─────────────────────────────────────────────────────────────┤
-│                      Core Layer                             │
-│  ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐          │
-│  │ Domain  │ │ Registry│ │Scheduler│ │  Worker │ ...       │
-│  │ Models  │ │         │ │         │ │  Pool   │          │
-│  └─────────┘ └─────────┘ └─────────┘ └─────────┘          │
-├─────────────────────────────────────────────────────────────┤
-│                     Data Layer                              │
-│  ┌─────────┐ ┌─────────┐ ┌─────────┐                       │
-│  │ SQLite  │ │  File   │ │  Cache  │                       │
-│  │  (FTS5) │ │  System │ │  System │                       │
-│  └─────────┘ └─────────┘ └─────────┘                       │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
->>>>>>> 190e6875e3d9af7b133fd6fd7c032ff84a2fc2fc
 
 ## Core Components
 
 ### 1. Domain Models (`atlas-core`)
 
-<<<<<<< HEAD
 ## Store Action to Rust IPC Command Mapping (54 Commands)
-=======
-Pure Rust data structures representing the application's domain:
->>>>>>> 190e6875e3d9af7b133fd6fd7c032ff84a2fc2fc
 
 ```rust
 // Example domain models
@@ -100,7 +61,6 @@ pub struct Library {
     pub settings: LibrarySettings,
 }
 
-<<<<<<< HEAD
 ### Archive Opening (1)
 | Rust Command | Bridge Method | Primary Caller |
 | --- | --- | --- |
@@ -117,15 +77,6 @@ pub struct Library {
 | --- | --- | --- |
 | `extract_single_entry_to_temp` | `desktopCommands.extractSingleEntry` | Bridge API (safe single-file drag-out) |
 | `start_inbox_watcher` | `desktopCommands.startInboxWatcher` | `hydrateFromDesktop` |
-=======
-pub struct Workspace {
-    pub id: Uuid,
-    pub name: String,
-    pub libraries: Vec<Uuid>,
-    pub layout: Layout,
-}
-```
->>>>>>> 190e6875e3d9af7b133fd6fd7c032ff84a2fc2fc
 
 **Key Principles:**
 - Pure data structures with no logic
@@ -154,17 +105,9 @@ event_bus.subscribe::<AssetAdded>(|event| {
 });
 ```
 
-<<<<<<< HEAD
 Large library performance: desktop hydration fetches a 250-row first page for immediate paint, then streams remaining rows in 750-row pages up to the 5,000-row client window while `localStorage` keeps only a 24-row cache. Search and sort work over precomputed lowercase search descriptors cached per asset object, `findAutoStackSuggestions` precomputes names, palettes, and CRC signatures and switches to prioritized CRC/version/pHash/folder/name buckets above 1,500 live assets, and the library UI defers search and suggestion recomputation off the interaction path.
 
 ## DTO Mapping Notes
-=======
-**Key Principles:**
-- Services never call each other directly
-- All communication through events
-- Supports async handlers
-- Event history for debugging
->>>>>>> 190e6875e3d9af7b133fd6fd7c032ff84a2fc2fc
 
 ### 3. Service Layer
 

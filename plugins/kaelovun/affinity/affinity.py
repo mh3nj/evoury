@@ -45,6 +45,7 @@ class AffinityController:
         self._ready = False
         self._files_opened = 0
         self._close_warned = False
+        self._save_warned = False
         self._tabs_open = 0
 
     # Lifecycle
@@ -52,6 +53,10 @@ class AffinityController:
     def start(self):
         if self._ready and self.mcp.is_reachable(timeout=2):
             return
+        # A previous Affinity instance (or a recycle) invalidates the persistent
+        # MCP SSE session and cached tool list. Start clean or every script call
+        # fails against a dead session.
+        self.mcp._reset_session()
         if not self._is_app_running():
             self.logger.info("Launching Affinity...")
             self._process = subprocess.Popen([str(self.config.AFFINITY_PATH)])
@@ -91,17 +96,43 @@ class AffinityController:
         except Exception:
             return False
 
-    def _wait_for_mcp(self):
-        deadline = time.time() + self.config.AFFINITY_STARTUP_WAIT
+    def _wait_for_mcp(self, timeout=None):
+        # A recycled/self-launched Affinity can take longer than the initial
+        # startup wait before its MCP server binds the loopback port.
+        wait = timeout or max(int(getattr(self.config, "AFFINITY_STARTUP_WAIT", 25)), 60)
+        deadline = time.time() + wait
         while time.time() < deadline:
             if self.mcp.is_reachable(timeout=2):
                 return
-            time.sleep(2)
+            time.sleep(1)
         raise RuntimeError(
             "Affinity MCP server not reachable at "
             f"{self.config.AFFINITY_MCP_URL}. Enable it in Affinity > "
             "Settings > MCP Server, then retry."
         )
+
+    def _stop_self_launched(self):
+        """Terminate the Affinity instance we started (including child processes)."""
+        pid = getattr(self._process, "pid", None)
+        if pid:
+            try:
+                self._process.terminate()
+            except Exception:
+                pass
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    capture_output=True, text=True, timeout=15,
+                )
+            except Exception:
+                pass
+        self._process = None
+        # Wait until the MCP port is released before relaunching Affinity.
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if not self.mcp.is_reachable(timeout=1):
+                return
+            time.sleep(1)
 
     def is_alive(self) -> bool:
         try:
@@ -228,11 +259,15 @@ class AffinityController:
             if result.get("ok"):
                 self.logger.info("Affinity document saved.")
             else:
-                self.logger.warning(
-                    "Affinity save unsupported on this build "
-                    f"({result.get('error') or result.get('tried')}). "
-                    "Continuing with the file as-is."
-                )
+                detail = result.get("error") or result.get("tried")
+                if not self._save_warned:
+                    self._save_warned = True
+                    self.logger.warning(
+                        "Affinity save unsupported on this build "
+                        f"({detail}). Continuing with the file as-is."
+                    )
+                else:
+                    self.logger.info("Affinity save unsupported; continuing with the file as-is.")
         except Exception as error:
             self.logger.warning(f"Affinity save skipped: {error}")
 
@@ -281,15 +316,26 @@ class AffinityController:
             "file(s) to clear unclosable tabs."
         )
         self.close_all_documents()
-        if self._launched_here and self._process:
-            try:
-                self._process.terminate()
-            except Exception:
-                pass
-            self._process = None
+        if self._launched_here:
+            self._stop_self_launched()
         self._ready = False
-        time.sleep(10)
-        self.start()
+        self.mcp._reset_session()
+        time.sleep(3)
+        last_error = None
+        for attempt in range(2):
+            try:
+                self.start()
+                last_error = None
+                break
+            except Exception as error:
+                last_error = error
+                self.logger.warning(f"Affinity restart attempt {attempt + 1} failed: {error}")
+                if self._launched_here:
+                    self._stop_self_launched()
+                self._ready = False
+                time.sleep(5)
+        if last_error is not None:
+            raise last_error
         time.sleep(self.config.AFFINITY_RECOVERY_WAIT)
 
     def close(self):
@@ -303,10 +349,7 @@ class AffinityController:
                 "(3.2.1 cannot close them) - shut them by hand."
             )
         if self._launched_here and self._process:
-            try:
-                self._process.terminate()
-                self.logger.info("Affinity closed.")
-            except Exception as error:
-                self.logger.warning(str(error))
+            self._stop_self_launched()
+            self.logger.info("Affinity closed.")
         self._process = None
         self._ready = False

@@ -1,5 +1,4 @@
 {
-<<<<<<< HEAD
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Evoury",
   "version": "2.0.0",
@@ -48,61 +47,5 @@
     "resources": [
       "../plugins/manifests/*.json"
     ]
-=======
-  "package": {
-    "productName": "Evoury",
-    "version": "0.2.0"
-  },
-  "build": {
-    "beforeDevCommand": "pnpm dev",
-    "devPath": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
-    "distDir": "../dist"
-  },
-  "tauri": {
-    "allowlist": {
-      "all": false,
-      "dialog": {
-        "open": true,
-        "save": true
-      },
-      "shell": {
-        "open": true
-      },
-      "protocol": {
-        "asset": true,
-        "assetScope": ["**"]
-      }
-    },
-    "windows": [
-      {
-        "title": "Evoury: Enter the Flow",
-        "width": 1400,
-        "height": 900,
-        "minWidth": 900,
-        "minHeight": 600
-      }
-    ],
-    "systemTray": {
-      "iconPath": "icons/tray-icon.png",
-      "iconAsTemplate": false
-    },
-    "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: https://asset.localhost http://asset.localhost; media-src 'self' asset: https://asset.localhost http://asset.localhost; object-src 'self' asset: https://asset.localhost http://asset.localhost; frame-src 'self' asset: https://asset.localhost http://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
-      "devCsp": null
-    },
-    "bundle": {
-      "active": true,
-      "identifier": "com.evoury.app",
-      "targets": "all",
-      "icon": [
-        "icons/32x32.png",
-        "icons/128x128.png",
-        "icons/128x128@2x.png",
-        "icons/icon.icns",
-        "icons/icon.ico"
-      ]
-    }
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
   }
 }

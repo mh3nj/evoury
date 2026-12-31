@@ -1,5 +1,4 @@
 pub mod v001_initial;
-<<<<<<< HEAD
 pub mod v002_workspace;
 pub mod v003_fts_and_integrity;
 pub mod v004_library_scan_state;
@@ -71,15 +70,4 @@ pub fn run_all(conn: &Connection) -> Result<()> {
         }
     }
     Ok(())
-=======
-pub mod v002_library_index;
-
-pub const ALL_MIGRATIONS: &[Migration] = &[v001_initial::MIGRATION, v002_library_index::MIGRATION];
-
-pub struct Migration {
-    pub version: u32,
-    pub name: &'static str,
-    pub sql: &'static str,
-    pub rollback: Option<&'static str>,
->>>>>>> 55b9e8def0b1faeb70a06e1771f3b92b2935e627
 }
